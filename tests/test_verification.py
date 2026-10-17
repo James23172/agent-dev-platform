@@ -3,7 +3,6 @@ from pathlib import Path
 
 from agent_dev.verification import snapshot_tests, verify_workspace
 
-
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/shopping-repair"
 FIXED = '''def calculate_total(unit_price_cents, quantity, discount_percent=0):
     if unit_price_cents < 0 or quantity < 0 or not 0 <= discount_percent <= 100:

@@ -21,6 +21,7 @@ source = { editable = "." }
 dependencies = [
     { name = "openhands-sdk" },
     { name = "openhands-tools" },
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
 ]
 
 [package.optional-dependencies]
@@ -34,6 +35,7 @@ requires-dist = [
     { name = "openhands-sdk", specifier = "==1.55.1" },
     { name = "openhands-tools", specifier = "==1.55.1" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8,<10" },
+    { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=312" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.11,<1" },
 ]
 provides-extras = ["dev"]

@@ -4,12 +4,13 @@ import hashlib
 import io
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from agent_dev.processes import run_managed
 
 
 @dataclass
@@ -44,13 +45,12 @@ def verify_workspace(
     environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
     with tempfile.TemporaryDirectory(prefix="agent-dev-verify-") as directory:
         result_path = Path(directory) / "result.json"
-        try:
-            completed = subprocess.run(
+        completed = run_managed(
                 [sys.executable, "-m", "agent_dev.verification", "_probe",
                  str(workspace.resolve()), str(result_path)],
-                cwd=workspace, env=environment, capture_output=True, timeout=timeout_seconds,
+                cwd=workspace, env=environment, timeout_seconds=timeout_seconds,
             )
-        except subprocess.TimeoutExpired:
+        if completed.timed_out or completed.cancelled:
             return VerificationResult(timed_out=True, output_summary="verification timed out")
         if not result_path.is_file():
             return VerificationResult(
