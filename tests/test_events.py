@@ -32,3 +32,9 @@ def test_unknown_event_is_not_serialized():
 def test_summary_length_is_bounded():
     event = SimpleNamespace(tool_name="a" * 10000)
     assert len(json.dumps(summarize_event(event))) <= 1000
+
+
+def test_unicode_summary_length_is_bounded():
+    event = SimpleNamespace(**{name: "学" * 100 for name in (
+        "id", "tool_name", "tool_call_id", "action_id")})
+    assert len(json.dumps(summarize_event(event))) <= 1000

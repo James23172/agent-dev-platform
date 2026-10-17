@@ -30,6 +30,7 @@ def run_managed(
         process = subprocess.Popen(command, cwd=cwd, env=env, stdout=stdout, stderr=stderr,
                                    stdin=subprocess.DEVNULL, **options)
         job = None
+        assigned = False
         try:
             if os.name == "nt":
                 import win32api
@@ -46,6 +47,7 @@ def run_managed(
                     job, win32job.JobObjectExtendedLimitInformation, info
                 )
                 win32job.AssignProcessToJobObject(job, int(process._handle))
+                assigned = True
             result = ProcessResult(None)
             try:
                 result.returncode = process.wait(timeout=timeout_seconds)
@@ -56,12 +58,12 @@ def run_managed(
         finally:
             if job is not None:
                 win32api.CloseHandle(job)
-            elif os.name != "nt":
+            if os.name != "nt":
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-            elif process.poll() is None:
+            elif not assigned and process.poll() is None:
                 subprocess.run(
                     ["taskkill", "/PID", str(process.pid), "/T", "/F"],
                     capture_output=True, timeout=10, check=False,

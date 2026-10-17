@@ -37,9 +37,16 @@ def run_task(
             shutil.copyfile(source, workspace / name)
         hashes = snapshot_tests(workspace)
         write_json(record.run_dir / "test-hashes.json", hashes)
+        transition(record, "running")
         before = verify_workspace(workspace)
         report["before"] = before.to_dict()
         write_json(record.run_dir / "before.json", before.to_dict())
+        if before.cancelled:
+            transition(record, "cancelled", "verification_cancelled")
+            return record
+        if before.timed_out:
+            transition(record, "timed_out", "verification_timeout")
+            return record
         if before.tests_run != 11 or before.failures < 1 or before.errors or before.skipped:
             transition(record, "failed", "invalid_baseline")
             return record
@@ -52,7 +59,6 @@ def run_task(
         command = worker_command if worker_command is not None else [
             sys.executable, "-m", "agent_dev.sdk_worker", str(record.run_dir),
         ]
-        transition(record, "running")
         process = run_managed(command, workspace, config.timeout_seconds, environment)
         report["worker"] = {"exit_code": process.returncode,
                             "timed_out": process.timed_out, "cancelled": process.cancelled}
@@ -71,7 +77,9 @@ def run_task(
                 after = verify_workspace(workspace)
                 report["after"] = after.to_dict()
                 write_json(record.run_dir / "after.json", after.to_dict())
-                if after.timed_out:
+                if after.cancelled:
+                    transition(record, "cancelled", "verification_cancelled")
+                elif after.timed_out:
                     transition(record, "timed_out", "verification_timeout")
                 elif after.passed:
                     transition(record, "succeeded")

@@ -67,3 +67,13 @@ def test_test_hash_changes(tmp_path):
     original = snapshot_tests(workspace)
     (workspace / "test_cart.py").write_text("# changed")
     assert snapshot_tests(workspace) != original
+
+
+def test_verification_cancel_is_not_timeout(tmp_path, monkeypatch):
+    from agent_dev.processes import ProcessResult
+
+    monkeypatch.setattr("agent_dev.verification.run_managed",
+                        lambda *args, **kwargs: ProcessResult(None, cancelled=True))
+    result = verify_workspace(tmp_path)
+    assert getattr(result, "cancelled", False)
+    assert not result.timed_out

@@ -18,7 +18,7 @@ def redact(text: str) -> str:
 
 
 def summarize_event(event: object) -> dict[str, object]:
-    summary: dict[str, object] = {"event_type": type(event).__name__}
+    summary: dict[str, object] = {"event_type": redact(type(event).__name__)[:100]}
     for name in ("id", "tool_name", "tool_call_id", "action_id"):
         value = getattr(event, name, None)
         if isinstance(value, str):
@@ -28,6 +28,12 @@ def summarize_event(event: object) -> dict[str, object]:
         code = getattr(observation, "exit_code", None)
         if type(code) is int:
             summary["exit_code"] = code
+    # JSON escapes non-ASCII text: per-field character limits alone are insufficient.
+    while len(json.dumps(summary, ensure_ascii=True)) > 1000:
+        longest = max((key for key in summary if isinstance(summary[key], str)),
+                      key=lambda key: len(json.dumps(summary[key], ensure_ascii=True)))
+        value = summary[longest]
+        summary[longest] = value[:len(value) // 2]
     return summary
 
 

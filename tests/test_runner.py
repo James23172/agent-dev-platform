@@ -58,3 +58,22 @@ def test_unknown_task_rejected_without_work(tmp_path):
     with pytest.raises(ValueError, match="unknown task"):
         run_task("../arbitrary", tmp_path, RunConfig(""))
     assert list(tmp_path.iterdir()) == []
+
+
+def test_baseline_cancel_preserves_status(tmp_path, monkeypatch):
+    from agent_dev.verification import VerificationResult
+
+    result = VerificationResult()
+    result.cancelled = True
+    monkeypatch.setattr("agent_dev.runner.verify_workspace", lambda *a, **k: result)
+    record = run_task("shopping-repair", tmp_path / "runs", config(tmp_path))
+    assert record.status == "cancelled"
+
+
+def test_baseline_timeout_preserves_status(tmp_path, monkeypatch):
+    from agent_dev.verification import VerificationResult
+
+    monkeypatch.setattr("agent_dev.runner.verify_workspace",
+                        lambda *a, **k: VerificationResult(timed_out=True))
+    record = run_task("shopping-repair", tmp_path / "runs", config(tmp_path))
+    assert record.status == "timed_out"

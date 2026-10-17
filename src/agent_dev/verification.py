@@ -23,6 +23,7 @@ class VerificationResult:
     timed_out: bool = False
     passed: bool = False
     output_summary: str = ""
+    cancelled: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -50,7 +51,9 @@ def verify_workspace(
                  str(workspace.resolve()), str(result_path)],
                 cwd=workspace, env=environment, timeout_seconds=timeout_seconds,
             )
-        if completed.timed_out or completed.cancelled:
+        if completed.cancelled:
+            return VerificationResult(cancelled=True, output_summary="verification cancelled")
+        if completed.timed_out:
             return VerificationResult(timed_out=True, output_summary="verification timed out")
         if not result_path.is_file():
             return VerificationResult(
