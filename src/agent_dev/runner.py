@@ -70,7 +70,9 @@ def run_task(
             transition(record, "failed", "worker_failed")
         else:
             transition(record, "verifying")
-            report["fixed_tests_unchanged"] = snapshot_tests(workspace) == hashes
+            report["fixed_tests_unchanged"] = (
+                snapshot_tests(workspace) == hashes == snapshot_tests(fixture_path())
+            )
             if not report["fixed_tests_unchanged"]:
                 transition(record, "failed", "fixed_tests_changed")
             else:

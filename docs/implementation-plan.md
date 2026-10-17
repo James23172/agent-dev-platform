@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python3.12、OpenHands SDK/Tools1.55.1、uv、pytest、ruff、Git与GitHub Actions。测试验收使用Python标准库unittest。
 
-**Spec:** ../specs/2026-10-17-sdk-runner-design.md（已包含用户追加的GitHub要求）。
+**Spec:** design.md（已包含用户追加的GitHub要求）。本文保留已认可的实施步骤，最新交付结果见README与verification.md。
 
 ## Global Constraints
 
@@ -114,4 +114,4 @@ src/agent_dev/cli.py为命令入口；config.py为非敏感配置；tasks.py为�
 
 ## 执行方式
 
-默认在当前聊天中由主助手逐项实施和解释，不主动使用子Agent。按writing-plans技能，书面实施计划仍需用户审阅；当前未创建产品工程、未创建GitHub仓库、未推送新代码。用户对GitHub推送的授权已记录，审阅后的正常提交与推送不重复请求。
+默认在当前聊天中由主助手逐项实施和解释，不主动使用子Agent。书面计划已经用户审阅同意，现已创建工程、私有GitHub仓库和PR；远端CI结果以实际检查为准。用户对正常GitHub推送的授权已记录，不重复请求。

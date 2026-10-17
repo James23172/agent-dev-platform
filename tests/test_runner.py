@@ -77,3 +77,17 @@ def test_baseline_timeout_preserves_status(tmp_path, monkeypatch):
                         lambda *a, **k: VerificationResult(timed_out=True))
     record = run_task("shopping-repair", tmp_path / "runs", config(tmp_path))
     assert record.status == "timed_out"
+
+
+def test_source_fixture_changes_are_rejected(tmp_path, monkeypatch):
+    import shutil
+
+    source = tmp_path / "source fixture"
+    shutil.copytree(fixture_path(), source)
+    monkeypatch.setattr("agent_dev.runner.fixture_path", lambda: source)
+    script = (f"from pathlib import Path; Path('cart.py').write_text({FIXED!r}); "
+              f"Path({str(source / 'test_cart.py')!r}).write_text('# changed source')")
+    record = run_task("shopping-repair", tmp_path / "runs", config(tmp_path),
+                      [sys.executable, "-c", script])
+    assert record.status == "failed"
+    assert record.reason == "fixed_tests_changed"
