@@ -1,0 +1,7 @@
+{
+  "name": "agent-dev-acceptance",
+  "private": true,
+  "description": "Browser acceptance runtime for the local development workbench",
+  "engines": {"node": ">=20"},
+  "dependencies": {"playwright": "1.62.1"}
+}

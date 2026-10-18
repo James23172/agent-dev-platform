@@ -1,0 +1,5 @@
+{
+  "model": "your-model-name",
+  "auth_mode": "subscription",
+  "persistence_dir": "C:/path/to/existing/openhands/state"
+}

@@ -13,3 +13,7 @@ __pycache__/
 .worktrees/
 build/
 dist/
+.runtime/
+local-settings.json
+projects/
+node_modules/

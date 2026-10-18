@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-dev-platform"
+version = "0.1.0"
+description = "Evidence-driven coding task runner built on OpenHands SDK"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "filelock>=3,<4",
+    "openhands-sdk==1.55.1",
+    "openhands-tools==1.55.1",
+    "pywin32>=312; sys_platform == 'win32'",
+    "uvicorn>=0.35,<1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.28,<1",
+    "pytest>=8,<10",
+    "ruff>=0.11,<1",
+]
+
+[project.scripts]
+agent-dev = "agent_dev.api:main"
+agent-dev-web = "agent_dev.api:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agent_dev"]

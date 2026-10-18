@@ -1,120 +1,17 @@
-# OpenHands SDK第一阶段设计：独立任务运行器
+# 当前架构
 
-日期：2026年10月17日。状态：用户已认可设计，并追加GitHub工作流与推送要求；以下合并该要求，产品工程尚未创建，未执行新模型任务。
+平台是本机可信项目开发工作台，默认空白项目，可导入本地副本。无需Git仓库。API请求与后台任务解耦，以UUID查询。
 
-## 目标与背景
+- `workbench_api.py`：项目、开发需求、验收规则和独立重验接口。
+- `service.py`：持久化、单任务线程调度、文件锁、取消、异常重启处理。
+- `development.py`：启动受控SDK进程；正常结束后调用平台自动验收。
+- `sdk_adapter.py`：官方Agent/LLM/工具构造，复用本机认证。
+- `acceptance.py`：固定本轮规则、保护已有测试/包入口、复制待检文件、调度独立验收和写报告。
+- `browser_acceptance.cjs`：Node/Playwright真实浏览器、私有HTTP静态资源、opaque iframe和有序功能步骤。
+- `verification.py`：独立Python unittest发现与真实计数；零项/失败/错误/跳过不能通过。
+- `processes.py`：时间限制和进程树清理。`tasks.py`：受限状态转换。
+- `projects.py`：平台所有的工作目录、导入副本、范围内文件与差异。
 
-用户选择基于官方SDK开发自己的协作平台，面向2027届软件开发和AI应用开发校招。当前只实施第一个模块：命令行任务运行器。它承担任务创建、练习目录分配、SDK调用、执行事件记录和独立验收，不直接启动完整官方平台。
+开发完成不等于验收通过；passed→succeeded，failed→failed，inconclusive→needs_review，超时/取消各自保留。网页基础检查和功能规则覆盖分开说明。
 
-后续任务API、数据库、页面、双Agent协作另行分阶段实现。本次不以毕设要求限制范围，也不新增纯模型训练内容。
-
-## 三种入口方案与选择
-
-1. 直接使用SDK构建本地运行器：依赖较少，便于学习Agent、Conversation和事件，最能区分个人实现与官方界面；本次推荐采用。
-2. 调用现有Agent Server API：可以复用服务进程，但会增加服务可用性、会话认证与传输依赖，且当前目标是直接掌握SDK，不作为第一步。
-3. 同时搭建Web后端与页面：可见功能多，但容易把模型执行、接口和前端问题混在一起，留到运行器验收后。
-
-## 第一版使用方式
-
-拟项目目录：C:/workplace/agent-dev-platform。命令入口：uv run agent-dev run shopping-repair。固定预置任务避免第一版接收任意路径或任意验收命令。
-
-输出包含任务ID、状态和报告位置。任务产物放在项目下runs/<task-id>/，不覆盖原OpenHands练习。
-
-## 输入与练习夹具
-
-- shopping-repair是预置任务标识，不是模型猜测的命令。
-- fixtures/shopping-repair含业务需求、已知错误cart.py与固定测试；本次沿用购物练习已有需求与11项测试，错误实现取已保存的修复前基线。
-- 每次运行复制出独立workspace，先运行测试，确认存在已知失败，再提交SDK修复。
-- Agent只能按任务要求修改cart.py，不允许修改固定测试。固定测试在模板与工作目录中的哈希均需核对；发生修改直接判为验收失败。
-- 目录分配只防止意外覆盖，不提供安全隔离。第一版本机执行仅处理预置练习，不宣称能安全运行任意不可信仓库。
-
-## 运行流程
-
-1. 读取非敏感运行配置，检查SDK与认证前置条件；缺失则报告configuration_error，不进行模型请求。
-2. 创建UUID任务ID、运行目录与task.json，状态created。
-3. 复制夹具、记录固定测试哈希，独立运行初始测试，保存before-test报告；不符合预期的初始夹具判为fixture_error。
-4. 状态改为running，启动独立worker进程，在其中创建SDK LLM、Agent、Conversation并发送任务。
-5. 通过SDK事件回调保存event_type、事件ID、工具名、调用关联和必要摘要，显示简明进度。
-6. SDK执行结束后，父进程再次核对固定测试，并在独立子进程中运行验收。
-7. 状态改为verifying，然后根据固定测试结果生成最终report.json，完成状态succeeded或failed。
-
-SDK正常结束不直接等于任务成功；Agent最终文字仅作为补充，不作为验收条件。
-
-## 独立验收规则
-
-验收使用预置验证入口调用Python标准库unittest，并通过TestResult记录testsRun、failures、errors、skipped。报告来自验证进程，不解析Agent的总结。
-
-shopping-repair预期11项测试，要求实际运行11项、0失败、0错误、0跳过，验证进程退出码0，且测试文件未变化。记录测试输出与错误摘要。验证进程有30秒上限。
-
-需要覆盖的真实失败包括：错误程序仍未修好、测试被改、发现0个测试、认证缺失、执行超时。不以单独的退出码0替代完整验收。
-
-## 模型与版本
-
-- Python使用本机已有3.12环境；采用独立项目环境。
-- SDK、Tools固定为1.55.1；仅安装必要配套组件，若解析要求其他同系列包，按实际依赖统一锁定。
-- 非敏感配置包含模型名、auth_type及执行上限，凭据不进入配置仓库、报告或文档。
-- 本次已检查现有配置元数据：gpt-6-luna对应openai订阅模式，没有读取或展示令牌。
-- 优先使用SDK原生订阅认证，并通过OH_PERSISTENCE_DIR指向C:/workplace/openhands-local/state，由SDK自身加载与刷新凭据；不自行复制令牌，不读取Codex其他应用的认证文件。
-- 若现有授权对独立SDK不可用，明确报告并由用户完成本机登录；不能自动转用会额外计费的API。
-- 保留可选API模式读取本机环境变量，不要求用户把Key发到聊天。
-
-## 执行边界与失败处理
-
-- SDK max_iteration_per_run初值12，作为执行轮数限制，不将其描述为精确工具调用次数。
-- 整个worker初值180秒上限，通过进程级管理终止worker及其子进程。Windows处理先核对该任务进程归属，不停止其他Python服务。
-- 支持Ctrl+C取消。任务状态为cancelled，保留已产生的报告和事件摘要。
-- 异常分为configuration_error、fixture_error、agent_error、verification_failed、timeout、cancelled。
-- 不自动无限重试；第一版失败后由用户查看报告并决定再次创建新任务。
-- 事件摘要采用字段白名单，默认不落盘完整LLM配置、系统环境、认证载荷或工具参数中的凭据；不把SDK内部持久化原始数据直接暴露为用户报告。
-
-## 代码结构与归属
-
-```text
-agent-dev-platform/
-  pyproject.toml
-  uv.lock
-  .gitignore
-  README.md
-  src/agent_dev/
-    cli.py           命令入口与退出状态
-    config.py        非敏感配置与环境校验
-    tasks.py         任务ID、状态和运行目录
-    runner.py        主流程与worker生命周期
-    sdk_worker.py    SDK适配和事件回调
-    events.py        摘要与脱敏
-    verification.py 固定测试的独立验收
-  fixtures/shopping-repair/
-  tests/
-  runs/              不入Git
-```
-
-SDK负责模型/工具循环；个人平台负责SDK之外的任务生命周期、产物管理、验收、错误处理和报告。先保持模块小而清楚，不复制整个官方前端。
-
-## 验证与完成标准
-
-1. 不使用模型的测试覆盖任务状态、目录分配、固定测试验收、0测试拒绝、测试篡改检查和超时/取消处理。
-2. 运行已知错误夹具并得到真实失败；固定修正版夹具获得11项通过，证明验收程序有效。
-3. 用户确认使用现有授权后，执行一个真实SDK修复任务，保留before/after、事件摘要和结果报告。
-4. 若真实模型执行未成功，明确报告本阶段哪些内容已通过、哪些未通过，不将模拟worker测试称为Agent执行成功。
-5. 用户能打开入口函数，说明SDK提供什么、自己程序实现什么，并亲手执行命令复现代表结果。
-
-## 本次范围以外
-
-HTTP服务、SQLite任务库、React页面、双Agent编排、Docker沙箱、Agent自动处理远程业务仓库与自动提交PR、定时任务和外部消息发送不在本阶段实现。开发者将本项目代码推送GitHub及其CI属于本次范围，区别于让Agent自动发布业务修改。
-
-## GitHub工作流与交付
-
-用户于2026年10月17日明确要求将工作推送到GitHub。已通过连接器确认登录账号James23172；目标James23172/agent-dev-platform公开查询返回404，需创建时再用授权接口检查，不能由公开404断言不存在私有同名仓库。
-
-- 拟仓库James23172/agent-dev-platform，初建私有仓库作为可逆默认；在README完善、凭据检查和用户需要公开展示时再调整公开范围。
-- 使用main作为基线，第一阶段在feat/sdk-runner分支完成分步提交。若已有同名仓库则核查内容，不覆盖、不强推。
-- 提交顺序：设计与实施计划、任务记录、独立验收、SDK适配和运行控制、CI与说明。实际按独立可验证模块合并提交，避免空壳提交冒充功能完成。
-- GitHub Actions在push和pull_request时执行；Ubuntu与Windows各用Python3.12、uv同步锁文件、运行无凭据测试与静态检查。Action版本实施时以官方来源解析并固定，不使用无版本latest。
-- CI不登录模型服务、不注入订阅凭据、不执行真实LLM请求。需要真实模型的验收作为本机手动步骤单独报告。
-- .gitignore忽略.env、.venv、runs、auth、凭据与本机配置；不推送已有官方平台状态目录。提交前检查暂存文件，不提交个人邮箱、登录令牌、原始会话或本机完整日志。
-- 如GitHub认证或创建权限不足，保留本地完整提交并明确报告；不要求用户把令牌发到聊天。用户对本项目的推送授权持续有效，后续正常推送不重复询问。
-- 首次推送后读取GitHub Actions结果；失败则排查，不将已推送等同于CI通过。
-
-## 后续实施安排
-
-本设计审阅后，生成具体实施计划并默认在当前聊天中逐步实现；用户偏好一边交付一边讲清原理。不主动创建新聊天或委派子Agent。
+详细：[工作台设计](superpowers/specs/2026-10-18-workbench-design.md)、[自动验收与旧练习移除](superpowers/specs/2026-10-18-automatic-acceptance.md)。前者关于未接入自动验收及保留旧练习的描述已由后者替代。更早设计仅为历史，不再代表可用接口。
