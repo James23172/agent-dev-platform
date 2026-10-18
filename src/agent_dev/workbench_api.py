@@ -6,6 +6,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from agent_dev.acceptance import AcceptancePolicy
+
 router = APIRouter(prefix='/api/projects')
 
 
@@ -53,6 +55,21 @@ def message(project_id: str, body: MessageInput, request: Request):
 @router.get('/{project_id}/files')
 def files(project_id: str, request: Request):
     return request.app.state.service.projects.files(project_id)
+
+
+@router.get('/{project_id}/acceptance')
+def acceptance(project_id: str, request: Request):
+    return request.app.state.service.projects.acceptance_policy(project_id).model_dump()
+
+
+@router.put('/{project_id}/acceptance')
+def save_acceptance(project_id: str, body: AcceptancePolicy, request: Request):
+    return request.app.state.service.save_policy(project_id, body)
+
+
+@router.post('/{project_id}/verify', status_code=202)
+def verify(project_id: str, request: Request):
+    return request.app.state.service.submit_verification(project_id)
 
 
 @router.get('/{project_id}/file')

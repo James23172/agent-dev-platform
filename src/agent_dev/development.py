@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 
+from agent_dev.acceptance import apply_acceptance, run_acceptance
 from agent_dev.config import ConfigurationError, RunConfig
 from agent_dev.events import append_event, redact, summarize_event
 from agent_dev.processes import run_managed
@@ -50,16 +51,19 @@ def require_finished(state):
 
 
 def execute_development(record, config, store, project_id, prompt, history,
-                        command=None, cancel_event=None):
+                        command=None, cancel_event=None, acceptance_policy=None):
     report = {'task_id': record.id, 'project_id': project_id,
               'execution_kind': 'sdk_development' if command is None else 'test_worker',
-              'verification_status': 'not_independently_verified'}
+              'verification_status': 'not_run'}
     try:
         config.validate()
         if cancel_event is not None and cancel_event.is_set():
             transition(record, 'cancelled', 'user_cancelled')
             return
         before = store.snapshot(project_id)
+        baseline_tests = store.test_hashes(project_id)
+        policy = acceptance_policy or store.acceptance_policy(project_id)
+        write_json(record.run_dir / 'acceptance-plan.json', policy.model_dump())
         write_json(record.run_dir / 'snapshot.json', before)
         write_json(record.run_dir / 'development.json', {
             'project_id': project_id, 'workspace': str(store.workspace(project_id)),
@@ -87,7 +91,9 @@ def execute_development(record, config, store, project_id, prompt, history,
         else:
             transition(record, 'verifying')
             write_json(record.run_dir / 'changes.json', {'changes': store.diff(project_id, before)})
-            transition(record, 'succeeded')
+            acceptance = run_acceptance(store, project_id, policy, record.run_dir,
+                                        baseline_tests, cancel_event)
+            apply_acceptance(record, report, acceptance)
     except ConfigurationError:
         transition(record, 'failed', 'configuration_error')
     except Exception as error:  # noqa: BLE001 -- safe boundary, no SDK exception text
@@ -111,7 +117,7 @@ def execute_development(record, config, store, project_id, prompt, history,
 def run_development_worker(task_dir):
     data = json.loads((task_dir / 'development.json').read_text('utf-8'))
     config = RunConfig(**data['config'])
-    from agent_dev.sdk_worker import build_agent, make_llm
+    from agent_dev.sdk_adapter import build_agent, make_llm
 
     llm = make_llm(config)
     from openhands.sdk import Conversation

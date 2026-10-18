@@ -1,4 +1,4 @@
-from agent_dev.sdk_worker import build_agent
+from agent_dev.sdk_adapter import build_agent
 
 
 def test_real_sdk_objects_without_network():

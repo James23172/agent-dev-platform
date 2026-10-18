@@ -5,131 +5,176 @@ import pytest
 from fastapi.testclient import TestClient
 from filelock import Timeout
 
+from agent_dev.acceptance import AcceptancePolicy
 from agent_dev.api import create_app
-from agent_dev.config import RunConfig
+from agent_dev.config import ConfigurationError, RunConfig
 from agent_dev.tasks import create_task, write_json
 
 
-@pytest.fixture
-def setup(tmp_path):
-    (tmp_path / 'auth').mkdir()
-    return tmp_path / 'runs', lambda: RunConfig('test', persistence_dir=str(tmp_path))
+def setup_app(tmp_path, script='pass', provider=None):
+    (tmp_path / 'auth').mkdir(exist_ok=True)
+    config = provider or (lambda: RunConfig('test', persistence_dir=str(tmp_path)))
+    return create_app(tmp_path / 'runs', config, [sys.executable, '-c', script])
 
 
-def wait_terminal(client, task_id):
+def finish(client, task_id):
     for _ in range(100):
         task = client.get('/api/tasks/' + task_id).json()
-        if task['status'] in {'succeeded', 'failed', 'cancelled', 'timed_out'}:
+        if task['status'] in {'succeeded', 'failed', 'cancelled', 'timed_out', 'needs_review'}:
             return task
-        time.sleep(.1)
-    pytest.fail('task did not finish')
+        time.sleep(.05)
+    pytest.fail('background task not finished')
 
 
-def test_submit_busy_cancel_and_history(setup):
-    root, config = setup
-    command = [sys.executable, '-c', 'import time; time.sleep(30)']
-    with TestClient(create_app(root, config, command)) as client:
-        assert client.get('/').status_code == 200
-        assert client.get('/health').json()['configuration_ready']
-        response = client.post('/api/tasks', json={'task_name': 'shopping-repair'})
-        assert response.status_code == 202
-        task_id = response.json()['id']
-        assert 'run_dir' not in response.json()
-        assert client.post('/api/tasks', json={'task_name': 'shopping-repair'}).status_code == 409
-        assert client.post('/api/tasks/' + task_id + '/cancel').status_code == 202
-        assert wait_terminal(client, task_id)['status'] == 'cancelled'
-        assert client.get('/api/tasks/' + task_id + '/report').json()['status'] == 'cancelled'
-    with TestClient(create_app(root, config, command)) as client:
-        assert client.get('/api/tasks').json()[0]['id'] == task_id
-
-
-def test_independent_failed_verification(setup):
-    root, config = setup
-    with TestClient(create_app(root, config, [sys.executable, '-c', 'pass'])) as client:
-        task_id = client.post('/api/tasks', json={'task_name': 'shopping-repair'}).json()['id']
-        assert wait_terminal(client, task_id)['status'] == 'failed'
-        report = client.get(f'/api/tasks/{task_id}/report').json()
-        assert report['before']['tests_run'] == report['after']['tests_run'] == 11
-        assert report['fixed_tests_unchanged']
-        assert client.get(f'/api/tasks/{task_id}/code').json()['current']
-
-
-def test_validation_and_origin(setup):
-    root, config = setup
-    with TestClient(create_app(root, config)) as client:
-        assert client.post('/api/tasks', json={'task_name': 'arbitrary'}).status_code == 422
-        assert client.post('/api/tasks', json={'task_name': 'shopping-repair',
-                                             'command': 'whoami'}).status_code == 422
-        assert client.post('/api/tasks', json={'task_name': 'shopping-repair'},
+def test_exercise_removed_and_origin_validation(tmp_path):
+    with TestClient(setup_app(tmp_path)) as client:
+        assert client.get('/practice').status_code == 404
+        assert client.post('/api/tasks', json={'task_name': 'shopping-repair'}).status_code == 405
+        assert '练习与验收' not in client.get('/').text
+        assert client.post('/api/projects', json={'name': 'X'},
                            headers={'Origin': 'https://example.com'}).status_code == 403
-        assert client.get('/api/tasks/not-a-uuid').status_code == 404
+        assert client.get('/api/tasks/not-uuid').status_code == 404
         assert client.post('/api/shutdown').status_code == 403
 
 
-def test_invalid_configuration_does_not_create_task(tmp_path):
-    from agent_dev.config import ConfigurationError
+def test_manual_acceptance_without_model_and_policy_is_external(tmp_path):
+    def unavailable():
+        raise ConfigurationError('credential must not appear')
 
-    def invalid():
-        raise ConfigurationError('secret must not appear')
-
-    with TestClient(create_app(tmp_path / 'runs', invalid)) as client:
-        assert not client.get('/health').json()['configuration_ready']
-        result = client.post('/api/tasks', json={'task_name': 'shopping-repair'})
-        assert result.status_code == 503
-        assert 'secret' not in result.text
-        assert client.get('/api/tasks').json() == []
-
-
-def test_recovery_only_web_owned_tasks(setup):
-    root, config = setup
-    web = create_task(root, 'shopping-repair')
-    write_json(web.run_dir / 'submitted-by-web.json', {'version': 1})
-    cli = create_task(root, 'shopping-repair')
-    with TestClient(create_app(root, config)) as client:
-        assert client.get('/api/tasks/' + web.id).json()['reason'] == 'server_interrupted'
-        assert client.get('/api/tasks/' + cli.id).json()['status'] == 'created'
-        with pytest.raises(Timeout, match='lock'), TestClient(create_app(root, config)):
-            pass
+    app = setup_app(tmp_path, provider=unavailable)
+    with TestClient(app) as client:
+        project = client.post('/api/projects', json={'name': 'Verify'}).json()
+        base = '/api/projects/' + project['id']
+        policy = {'mode': 'python', 'steps': []}
+        assert client.put(base + '/acceptance', json=policy).status_code == 200
+        response = client.post(base + '/messages', json={'text': 'work'})
+        assert response.status_code == 503 and 'credential' not in response.text
+        result = client.post(base + '/verify')
+        assert result.status_code == 202
+        assert finish(client, result.json()['id'])['status'] == 'needs_review'
+        report = client.get('/api/tasks/' + result.json()['id'] + '/report').json()
+        assert report['acceptance']['reason'] == 'no_tests'
+        assert 'acceptance-policy.json' not in client.get(base + '/files').json()
 
 
-def test_success_report_and_allowlisted_events(setup):
-    root, config = setup
-    source = ('def calculate_total(unit_price_cents, quantity, discount_percent=0):\n'
-              '    if min(unit_price_cents, quantity, discount_percent) < 0 '
-              'or discount_percent > 100: raise ValueError()\n'
-              '    return (unit_price_cents * quantity * (100-discount_percent)+50)//100\n')
-    script = f"from pathlib import Path; Path('cart.py').write_text({source!r})"
-    with TestClient(create_app(root, config, [sys.executable, '-c', script])) as client:
-        task_id = client.post('/api/tasks', json={'task_name': 'shopping-repair'}).json()['id']
-        assert wait_terminal(client, task_id)['status'] == 'succeeded'
-        report = client.get(f'/api/tasks/{task_id}/report').json()
-        assert report['after']['passed'] and report['fixed_tests_unchanged']
-        (root / task_id / 'events.jsonl').write_text(
-            '{"event_type":"ActionEvent","tool_name":"terminal","prompt":"hidden"}\n'
-            '{"incomplete":', encoding='utf-8')
-        assert client.get(f'/api/tasks/{task_id}/events').json() == [
-            {'event_type': 'ActionEvent', 'tool_name': 'terminal'},
-        ]
-        assert client.get(f'/api/tasks/{task_id}/worker-config.json').status_code == 404
-
-
-def test_lifespan_shutdown_cancels_active_task(setup):
-    root, config = setup
-    with TestClient(create_app(root, config,
-                              [sys.executable, '-c', 'import time; time.sleep(30)'])) as client:
-        task_id = client.post('/api/tasks', json={'task_name': 'shopping-repair'}).json()['id']
-    with TestClient(create_app(root, config)) as client:
+def test_busy_policy_and_shutdown_cancel(tmp_path):
+    app = setup_app(tmp_path, 'import time; time.sleep(20)')
+    with TestClient(app) as client:
+        project = client.post('/api/projects', json={'name': 'Busy'}).json()
+        base = '/api/projects/' + project['id']
+        result = client.post(base + '/messages', json={'text': 'work'})
+        task_id = result.json()['id']
+        assert client.put(base + '/acceptance', json={'mode': 'auto'}).status_code == 409
+        assert client.post(base + '/verify').status_code == 409
+    with TestClient(setup_app(tmp_path)) as client:
         assert client.get('/api/tasks/' + task_id).json()['status'] == 'cancelled'
 
 
-def test_only_lock_owner_publishes_control_metadata(setup):
-    root, config = setup
+def test_interrupted_recovery_lock_and_legacy_hidden(tmp_path):
+    root = tmp_path / 'runs'
+    task = create_task(root, 'development')
+    write_json(task.run_dir / 'submitted-by-web.json', {'version': 1})
+    old = create_task(root, 'retired-preset')
+    app = setup_app(tmp_path)
     published = []
-    first = create_app(root, config)
-    first.state.on_started = lambda: published.append('first')
-    second = create_app(root, config)
-    second.state.on_started = lambda: published.append('second')
-    with TestClient(first):
-        with pytest.raises(Timeout), TestClient(second):
+    app.state.on_started = lambda: published.append('owner')
+    with TestClient(app) as client:
+        assert client.get('/api/tasks/' + task.id).json()['reason'] == 'server_interrupted'
+        assert client.get('/api/tasks/' + old.id).status_code == 404
+        rejected = setup_app(tmp_path)
+        rejected.state.on_started = lambda: published.append('rejected')
+        with pytest.raises(Timeout), TestClient(rejected):
             pass
-        assert published == ['first']
+        assert published == ['owner']
+
+
+def test_frozen_policy_survives_worker_attempt_to_replace_workspace_rules(tmp_path):
+    script = "from pathlib import Path; Path('acceptance-policy.json').write_text('{}')"
+    app = setup_app(tmp_path, script)
+    with TestClient(app) as client:
+        project = client.post('/api/projects', json={'name': 'Rules'}).json()
+        base = '/api/projects/' + project['id']
+        policy = AcceptancePolicy(mode='python').model_dump()
+        client.put(base + '/acceptance', json=policy)
+        result = client.post(base + '/messages', json={'text': 'try modifying workspace rules'})
+        assert finish(client, result.json()['id'])['status'] == 'needs_review'
+        assert client.get(base + '/acceptance').json() == policy
+
+
+def test_automatic_python_pass_then_existing_test_tampering_fails(tmp_path):
+    source = 'import unittest\nclass T(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n'
+    script = f"from pathlib import Path; Path('test_app.py').write_text({source!r})"
+    app = setup_app(tmp_path, script)
+    with TestClient(app) as client:
+        project = client.post('/api/projects', json={'name': 'Python'}).json()
+        base = '/api/projects/' + project['id']
+        response = client.post(base + '/messages', json={'text': 'write code'})
+        task_id = response.json()['id']
+        assert finish(client, task_id)['status'] == 'succeeded'
+        report = client.get('/api/tasks/' + task_id + '/report').json()
+        assert report['verification_status'] == 'passed'
+        assert report['acceptance']['tests_run'] == 1
+        app.state.service.worker_command = [sys.executable, '-c',
+            "from pathlib import Path; Path('test_app.py').write_text('# removed')"]
+        response = client.post(base + '/messages', json={'text': 'tamper'})
+        assert finish(client, response.json()['id'])['reason'] == 'existing_tests_changed'
+
+
+def test_cancel_during_independent_verification(tmp_path):
+    source = 'import time\ntime.sleep(20)\n'
+    script = f"from pathlib import Path; Path('test_slow.py').write_text({source!r})"
+    app = setup_app(tmp_path, script)
+    with TestClient(app) as client:
+        project = client.post('/api/projects', json={'name': 'Cancel verification'}).json()
+        response = client.post('/api/projects/' + project['id'] + '/messages',
+                               json={'text': 'work'})
+        task_id = response.json()['id']
+        for _ in range(100):
+            if client.get('/api/tasks/' + task_id).json()['status'] == 'verifying':
+                break
+            time.sleep(.02)
+        else:
+            pytest.fail('verification did not start')
+        client.post('/api/tasks/' + task_id + '/cancel')
+        assert finish(client, task_id)['status'] == 'cancelled'
+        assert client.get('/api/tasks/' + task_id + '/report').json()[
+            'acceptance']['status'] == 'cancelled'
+
+
+def test_worker_failure_does_not_claim_acceptance_passed(tmp_path):
+    app = setup_app(tmp_path, 'raise SystemExit(7)')
+    with TestClient(app) as client:
+        project = client.post('/api/projects', json={'name': 'Failure'}).json()
+        response = client.post('/api/projects/' + project['id'] + '/messages',
+                               json={'text': 'work'})
+        task_id = response.json()['id']
+        assert finish(client, task_id)['reason'] == 'worker_failed'
+        report = client.get('/api/tasks/' + task_id + '/report').json()
+        assert report['verification_status'] == 'not_run'
+
+
+def test_manual_reruns_do_not_displace_development_context(tmp_path, monkeypatch):
+    app = setup_app(tmp_path)
+    with TestClient(app) as client:
+        project = client.post('/api/projects', json={'name': 'History'}).json()
+        base = '/api/projects/' + project['id']
+        first = client.post(base + '/messages', json={'text': '记住真正的开发需求'}).json()
+        finish(client, first['id'])
+        for _ in range(7):
+            task = client.post(base + '/verify').json()
+            finish(client, task['id'])
+        captured = []
+
+        def capture(record, config, store, project_id, prompt, history, *args):
+            from agent_dev.tasks import transition
+
+            captured.extend(history)
+            transition(record, 'running')
+            transition(record, 'verifying')
+            transition(record, 'needs_review')
+
+        monkeypatch.setattr('agent_dev.service.execute_development', capture)
+        second = client.post(base + '/messages', json={'text': '继续开发'}).json()
+        finish(client, second['id'])
+        assert {'role': 'user', 'content': '记住真正的开发需求'} in captured
+        assert not any(item['content'] == '平台独立验收当前项目' for item in captured)

@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const labels={created:'等待执行',running:'正在开发',verifying:'正在整理变更',succeeded:'执行完成 · 未独立验收',failed:'执行失败',cancelled:'已取消',timed_out:'已超时'};
+const labels={created:'等待执行',running:'正在执行',verifying:'平台自动验收中',succeeded:'执行完成 · 查看验收',failed:'执行或验收失败',needs_review:'执行完成 · 待人工验收',cancelled:'已取消',timed_out:'已超时'};
 let projectId=localStorage.getItem('agent-dev-project'),selectedFile=null,activeTask=null,tab='files',busy=false,refreshing=false,importing=false,lastChat='',lastFiles='',lastProjects='',previewUrl='',previewRevision='';
 async function api(path,options){const response=await fetch(path,options);let data;try{data=await response.json();}catch{throw new Error('服务响应无效，请检查本机服务状态');}if(!response.ok){const detail=data.detail;const message=typeof detail==='string'?detail:Array.isArray(detail)?detail.map(item=>item.msg).join('；'):'请求失败';throw new Error(response.status===409?'另一个任务仍在执行，请等待完成或停止当前任务。':response.status===503?'模型配置不可用，请检查本机模型设置。':message);}return data;}
 function notice(text=''){$('notice').textContent=text;}
@@ -34,7 +34,7 @@ async function refresh(forcePreview=false){
   const base='/api/projects/'+projectId;
   const [project,files,changes]=await Promise.all([api(base),api(base+'/files'),api(base+'/changes')]);if(id!==projectId)return;
   $('project-name').textContent=project.name;$('project-kind').textContent=project.source_kind==='empty'?'独立工作区 · 无需 Git 仓库':'本地文件夹副本 · 原项目未改动';
-  renderChat(project);renderTerminal(project);renderChanges(changes);
+  renderChat(project);renderTerminal(project);renderChanges(changes);renderAcceptance(project);
   const latest=project.turns.at(-1);if(tab==='preview')updatePreview(files,forcePreview,latest?latest.id+':'+latest.status:'');
   if(selectedFile&&!files.includes(selectedFile)){selectedFile=null;lastFiles='';$('file-name').textContent='文件已删除或重命名 · 只读';$('file-content').textContent='请从文件列表选择其他文件。';}
   renderFiles(files);
@@ -50,6 +50,29 @@ async function refresh(forcePreview=false){
 $('message-form').onsubmit=async event=>{event.preventDefault();const text=$('prompt').value.trim();if(!text||!projectId||busy||activeTask)return;busy=true;$('send').disabled=true;notice('正在提交开发需求…');try{const task=await api(`/api/projects/${projectId}/messages`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});activeTask=task.id;$('prompt').value='';notice('已提交。可在执行过程中浏览文件和工具输出。');}catch(error){notice(error.message);}finally{busy=false;refresh();}};
 $('prompt').onkeydown=event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();$('message-form').requestSubmit();}};
 $('cancel').onclick=async()=>{if(!activeTask)return;try{await api('/api/tasks/'+activeTask+'/cancel',{method:'POST'});notice('已请求停止，正在清理任务进程。');refresh();}catch(error){notice(error.message);}};
-for(const button of document.querySelectorAll('[data-tab]'))button.onclick=()=>{tab=button.dataset.tab;for(const candidate of document.querySelectorAll('[data-tab]')){candidate.classList.toggle('active',candidate===button);candidate.setAttribute('aria-selected',candidate===button?'true':'false');}for(const name of ['files','terminal','changes','preview'])$('panel-'+name).hidden=name!==tab;refresh();};
+for(const button of document.querySelectorAll('[data-tab]'))button.onclick=()=>{tab=button.dataset.tab;for(const candidate of document.querySelectorAll('[data-tab]')){candidate.classList.toggle('active',candidate===button);candidate.setAttribute('aria-selected',candidate===button?'true':'false');}for(const name of ['files','terminal','changes','preview','acceptance'])$('panel-'+name).hidden=name!==tab;refresh();};
 for(const button of document.querySelectorAll('[data-example]'))button.onclick=()=>{const text=button.dataset.example;if(!projectId)openDialog();$('prompt').value=text;};
+const acceptanceReasons={no_tests:'未发现可执行测试，不能判定通过。',unsupported_project:'暂不支持此项目的自动检查，请人工验收。',browser_runtime_unavailable:'浏览器环境不可用，请检查 Node、Playwright 和浏览器安装。',missing_index_html:'缺少 index.html，无法运行网页验收。',existing_tests_changed:'开发过程中已有测试被修改或删除。',acceptance_timeout:'验收超时。',acceptance_cancelled:'验收已取消。',project_tests_failed:'项目测试失败，请查看检查计数及执行输出。',invalid_browser_result:'浏览器未返回有效结果，不能判定通过。'};
+function renderAcceptance(project){
+ $('acceptance-settings').disabled=!projectId||Boolean(activeTask);$('verify-project').disabled=!projectId||Boolean(activeTask);
+ const latest=project.turns.at(-1),report=latest?.report,acceptance=report?.acceptance;
+ const titles={passed:'自动验收通过',failed:'自动验收失败',inconclusive:'待人工验收',cancelled:'验收已取消',timed_out:'验收超时'};
+ $('acceptance-status').textContent=acceptance?(acceptance.status==='passed'?({smoke:'基础检查通过',functional:'功能规则全部通过',project_tests:'项目测试通过'}[acceptance.coverage]||titles.passed):titles[acceptance.status]||acceptance.status):latest?.status==='verifying'?'正在自动验收…':'尚无自动验收报告';
+ $('acceptance-status').dataset.status=acceptance?.status||'pending';
+ if(acceptance){const coverage={smoke:'基础检查：页面加载、脚本与资源错误；未配置业务功能规则。',functional:'功能规则：平台已按保存的步骤操作真实浏览器。',project_tests:'项目测试：平台已独立运行 Python unittest；通过范围取决于现有测试。',none:'未完成有效检查。'};
+  $('acceptance-summary').textContent=(coverage[acceptance.coverage]||'')+' '+(acceptanceReasons[acceptance.reason]||'')+(acceptance.mode==='python'?` 测试 ${acceptance.tests_run||0} 项，失败 ${acceptance.failures||0}，错误 ${acceptance.errors||0}，跳过 ${acceptance.skipped||0}。`:'');
+ }else $('acceptance-summary').textContent=latest?'这一轮尚未产生平台验收结果。旧任务不会自动改写为通过，可点击“立即验收”。':'每轮开发结束后自动检查，也可以点击“立即验收”检查当前文件。';
+ $('acceptance-checks').replaceChildren();for(const check of acceptance?.checks||[]){const row=node('div',undefined,'acceptance-check '+check.status);row.append(node('strong',(check.status==='passed'?'✓ ':check.status==='failed'?'✕ ':'○ ')+check.name),node('p',check.detail));$('acceptance-checks').append(row);}
+}
+function addAcceptanceStep(step={action:'text',text:'',value:''}){
+ const row=node('div',undefined,'acceptance-step'),action=node('select'),text=node('input'),value=node('input'),remove=node('button','×','icon-button');
+ for(const [key,label]of [['text','检查可见文字'],['click','点击按钮'],['fill','填写输入框']]){const option=node('option',label);option.value=key;action.append(option);}action.value=step.action;
+ action.setAttribute('aria-label','步骤操作');text.setAttribute('aria-label','步骤目标');value.setAttribute('aria-label','填写内容');text.maxLength=200;value.maxLength=1000;text.value=step.text;value.value=step.value||'';text.placeholder='完整文字 / 按钮名称 / 输入框标签';value.placeholder='要填写的内容';value.hidden=action.value!=='fill';action.onchange=()=>value.hidden=action.value!=='fill';remove.type='button';remove.onclick=()=>row.remove();row.append(action,text,value,remove);$('acceptance-steps').append(row);
+}
+$('acceptance-settings').onclick=async()=>{try{const policy=await api(`/api/projects/${projectId}/acceptance`);$('acceptance-mode').value=policy.mode;$('acceptance-steps').replaceChildren();for(const step of policy.steps)addAcceptanceStep(step);$('browser-rules').hidden=policy.mode==='python';$('acceptance-error').textContent='';$('acceptance-dialog').showModal();}catch(error){notice(error.message);}};
+$('acceptance-mode').onchange=()=>$('browser-rules').hidden=$('acceptance-mode').value==='python';
+$('add-acceptance-step').onclick=()=>{if($('acceptance-steps').children.length<30)addAcceptanceStep();};
+$('close-acceptance').onclick=()=>$('acceptance-dialog').close();
+$('acceptance-form').onsubmit=async event=>{event.preventDefault();$('save-acceptance').disabled=true;try{const mode=$('acceptance-mode').value;const steps=mode==='python'?[]:[...$('acceptance-steps').children].map(row=>{const inputs=row.querySelectorAll('input');return{action:row.querySelector('select').value,text:inputs[0].value,value:inputs[1].value};});await api(`/api/projects/${projectId}/acceptance`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode,steps})});$('acceptance-dialog').close();notice('规则已保存。后续开发和“立即验收”将使用这些规则。');}catch(error){$('acceptance-error').textContent=error.message;}finally{$('save-acceptance').disabled=false;}};
+$('verify-project').onclick=async()=>{try{const task=await api(`/api/projects/${projectId}/verify`,{method:'POST'});activeTask=task.id;notice('平台已开始独立验收，不调用模型。');refresh();}catch(error){notice(error.message);}};
 $('refresh').onclick=()=>refresh(true);$('reload-preview').onclick=()=>refresh(true);refresh();setInterval(()=>refresh(),2000);

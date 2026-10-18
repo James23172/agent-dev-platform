@@ -1,6 +1,7 @@
 """Platform-owned project folders, bounded file access and text changes."""
 
 import difflib
+import hashlib
 import json
 import shutil
 from pathlib import Path, PureWindowsPath
@@ -46,6 +47,16 @@ class ProjectStore:
 
     def get(self, project_id):
         return json.loads((self.directory(project_id) / 'project.json').read_text('utf-8'))
+
+    def acceptance_policy(self, project_id):
+        from agent_dev.acceptance import AcceptancePolicy
+
+        path = self.directory(project_id) / 'acceptance-policy.json'
+        return AcceptancePolicy.model_validate_json(path.read_text('utf-8')) if path.exists() else (
+            AcceptancePolicy())
+
+    def save_acceptance_policy(self, project_id, policy):
+        write_json(self.directory(project_id) / 'acceptance-policy.json', policy.model_dump())
 
     def list(self):
         result = []
@@ -144,6 +155,18 @@ class ProjectStore:
                 break
             files[name] = text
         return files
+
+    def test_hashes(self, project_id):
+        files = set(self.files(project_id))
+        protected = {name for name in files
+                     if Path(name).name.startswith('test') and name.endswith('.py')}
+        for name in tuple(protected):
+            for parent in Path(name).parents:
+                initializer = (parent / '__init__.py').as_posix()
+                if initializer in files:
+                    protected.add(initializer)
+        return {name: hashlib.sha256(self.path(project_id, name).read_bytes()).hexdigest()
+                for name in protected}
 
     def diff(self, project_id, before):
         after = self.snapshot(project_id)

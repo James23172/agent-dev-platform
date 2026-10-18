@@ -52,7 +52,7 @@ def transition(record: TaskRecord, status: str, reason: str | None = None) -> No
     allowed = {
         "created": {"running", "failed", "cancelled"},
         "running": {"verifying", "failed", "timed_out", "cancelled"},
-        "verifying": {"succeeded", "failed", "timed_out", "cancelled"},
+        "verifying": {"succeeded", "failed", "timed_out", "cancelled", "needs_review"},
     }
     if status not in allowed.get(record.status, set()):
         raise ValueError(f"invalid transition: {record.status} -> {status}")

@@ -16,3 +16,4 @@ dist/
 .runtime/
 local-settings.json
 projects/
+node_modules/

@@ -6,23 +6,16 @@ import os
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
-from pydantic import BaseModel, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from agent_dev.config import ConfigurationError, load_config
 from agent_dev.service import BusyError, TaskService
 from agent_dev.tasks import write_json
 from agent_dev.workbench_api import router as workbench_router
-
-
-class Submission(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    task_name: Literal['shopping-repair']
 
 
 def create_app(run_root=Path('runs'), config_provider=load_config, worker_command=None):
@@ -75,10 +68,6 @@ def create_app(run_root=Path('runs'), config_provider=load_config, worker_comman
     def index():
         return (Path(__file__).parent / 'web' / 'index.html').read_text(encoding='utf-8')
 
-    @app.get('/practice', response_class=HTMLResponse)
-    def practice():
-        return (Path(__file__).parent / 'web' / 'practice.html').read_text(encoding='utf-8')
-
     @app.get('/assets/{name}')
     def assets(name: str):
         if name not in {'workbench.js', 'workbench.css'}:
@@ -95,13 +84,6 @@ def create_app(run_root=Path('runs'), config_provider=load_config, worker_comman
         return {'service': 'agent-dev-platform', 'status': 'ok', 'configuration_ready': ready,
                 'active_task_id': app.state.service.active}
 
-    @app.post('/api/tasks', status_code=202)
-    def submit(body: Submission):
-        try:
-            return app.state.service.submit()
-        except ConfigurationError:
-            raise HTTPException(503, 'Configure the model locally before submitting') from None
-
     @app.get('/api/tasks')
     def listing():
         return app.state.service.list_tasks()
@@ -117,10 +99,6 @@ def create_app(run_root=Path('runs'), config_provider=load_config, worker_comman
     @app.get('/api/tasks/{task_id}/events')
     def events(task_id: str):
         return app.state.service.events(task_id)
-
-    @app.get('/api/tasks/{task_id}/code')
-    def code(task_id: str):
-        return app.state.service.code(task_id)
 
     @app.post('/api/tasks/{task_id}/cancel', status_code=202)
     def cancel(task_id: str):

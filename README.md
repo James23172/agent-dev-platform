@@ -1,140 +1,108 @@
 # Agent Dev Platform
 
-基于 [OpenHands Software Agent SDK](https://github.com/OpenHands/software-agent-sdk) 的本机 AI 开发工作台。创建空白项目或导入本地代码副本，输入自然语言需求，让 Agent 创建与修改代码；同一项目可继续对话，在工作区查看实际文件、工具输出、文本差异和静态网页预览。无需预先准备 Git 仓库。
+基于 [OpenHands SDK](https://github.com/OpenHands/software-agent-sdk) 的本机 AI 开发工作台。创建空白项目或导入本地副本，输入需求，查看代码、工具输出、文件差异与静态预览；每轮开发后由平台独立自动验收。无需预先准备 Git 仓库。
 
-**已实现：** 三栏工作台、独立项目与多轮开发消息、文件浏览、真实工具输出、变更对比、沙箱静态预览、UUID 任务状态、超时与取消清理、CLI、预置练习独立验收、Windows/Linux 无模型 CI。
-**后续计划：** 交互式编辑/终端、后端应用预览、可选 GitHub 集成与角色协作。当前没有企业多租户、容器隔离或生产部署。
+## 启动
 
-## 原理与贡献边界
-
-```mermaid
-flowchart LR
-    A[空白项目 / 本地副本] --> B[自然语言开发需求]
-    B --> C[返回任务 UUID / 后台执行]
-    C --> D[有次数和时间上限的 SDK Worker]
-    D --> E[文件编辑 / 命令执行]
-    E --> F[公共回复 / 工具输出 / 文件差异]
-    F --> G[浏览代码与预览 / 继续对话]
-```
-
-Agent、LLM、Conversation、编辑器和终端工具来自官方 SDK；本仓库新增任务管理、进程编排、验收规则、摘要策略、CLI、Web/API 与 CI。代码由学习者在 AI 助手辅助下搭建，不声明 SDK 原创、独立完成全部代码或企业生产部署。
-
-**开发任务的“执行完成”不等于“测试通过”。** Worker 必须正常退出且 SDK 到达 finished；轮数耗尽、暂停或错误不能算完成。任意项目暂未接入独立测试编排，报告明确标记 `not_independently_verified`。工具输出是模型实际执行的检查证据，公共回复保留未验证内容。
-
-原购物车练习保留在 `/practice`，仍要求固定测试未变、11 项实际执行、0 失败/错误/跳过及退出码 0。这个规则仅用于该练习。哈希校验不能代替恶意代码隔离。
-
-## 本地启动
-
-运行需要 [uv](https://docs.astral.sh/uv/) 和模型网络连接；uv 安装 Python 3.12。下面用 Git 获取平台源码，平台内创建空白项目无需 Git。依赖由 `uv.lock` 锁定，SDK/Tools 均为 1.55.1。
+需要 [uv](https://docs.astral.sh/uv/)、Node.js 20+、npm、可用模型认证。Python 3.12、SDK/Tools 1.55.1、Playwright 1.62.1 由锁文件固定。
 
 ```powershell
 git clone https://github.com/James23172/agent-dev-platform.git
 cd agent-dev-platform
 git switch feat/sdk-runner
 uv sync --python 3.12 --locked --extra dev
-uv run pytest tests -q
-uv run ruff check .
+npm ci --ignore-scripts --no-audit --no-fund
 ```
 
-仓库初始为私有，克隆需要所属账号的权限。第一版在 `feat/sdk-runner`，通过 PR 审阅后合入 `main`。
+仓库目前为私有，克隆需要账号权限。订阅模式将 `local-settings.example.json` 复制为 `local-settings.json`，填写模型名与已有 SDK 持久化根目录（含 auth 文件夹）。设置文件被 Git 忽略，不放 Key 或令牌。SDK 读取原有认证，不复制认证文件。
 
-### Windows 网页部署
+API Key 模式在启动服务的进程环境设置 `AGENT_DEV_MODEL`、`AGENT_DEV_AUTH_MODE=api_key`、`AGENT_DEV_API_KEY`。不在网页或聊天发送凭据；本机配置文件中的同名非敏感设置优先于环境变量。自定义 API Base URL 暂未开放。
 
-先按下面的认证说明完成本机配置。订阅模式可复制 `local-settings.example.json` 为 `local-settings.json`，填写模型和已有 SDK 持久化根目录；该文件被 Git 忽略，只放非敏感配置，不放令牌或 Key。配置文件中的值优先于同名进程环境变量。
+Windows 浏览器验收使用系统 Edge；启动脚本同步 Python/npm 依赖并隐藏启动服务：
 
 ```powershell
 .\scripts\start-local.ps1
 .\scripts\status-local.ps1
-# 不使用时停止；同时取消活动任务并清理其子进程
 .\scripts\stop-local.ps1
 ```
 
-打开 [本机工作台](http://127.0.0.1:8011/)，点击“创建空白项目”，然后输入需求，例如“创建一个计数器网站，支持加一和归零”。左侧管理项目，中间继续开发对话，右侧切换文件、执行输出、变更与预览。后台一次只接收一个任务，繁忙时返回 409；关闭网页不会取消任务。
+打开 [本机工作台](http://127.0.0.1:8011/)。点击“创建空白项目”或选择已有项目后输入需求；也可导入本地文件夹副本。导入最多500个支持的文件/5MB，每文件最多256KB，跳过隐藏文件、已知凭据和依赖目录。不会直接修改原文件夹。
 
-“导入本地文件夹”会复制支持的代码与资源到平台工作区，跳过隐藏文件、已知凭据文件及依赖目录；不会直接改原项目。限制为 500 个文件 / 5 MB，每个可浏览文件最多 256 KB。项目与实际文件在忽略目录 `projects/<UUID>/workspace`，对话轮次在 `runs/<UUID>`。
+Linux 安装 Chromium 后启动：
 
-开发对话由平台保存需求与公共回复，每轮使用新 SDK 会话，带入最近 6 轮公共上下文和当前文件。这不是 SDK 完整内部状态恢复，不保存模型推理或完整 SDK 配置。文件只读浏览，执行输出为真实命令/结果节选，尚非交互终端。预览支持本地静态 HTML/CSS/JS/资源，使用不共享工作台权限的 iframe；不托管后端服务，禁用外网请求。沙箱中本地存储可能不可用，SDK 提示应用使用内存回退。
+```bash
+npx playwright install --with-deps chromium
+uv run agent-dev-web --port 8011
+```
 
-脚本隐藏启动服务，日志和本机控制信息保存在忽略目录 `.runtime`。`start-local.ps1 -Port 其他端口` 可换端口。服务仅监听 `127.0.0.1`。Linux/macOS 可在项目根目录执行 `uv run agent-dev-web --port 8011`，Ctrl+C 停止。
+`agent-dev` 是相同服务入口。仅监听127.0.0.1；静态预览不托管后端进程。文件和执行输出只读。
 
-任务 JSON 保存在 `runs`，正常重启保留历史。异常终止后的 Web 未完成任务标记为 `server_interrupted`，需要重新提交，不会自动续跑；CLI 历史不被重启扫描改写。运行目录文件锁防止两个 Web 实例同时调度同一批任务。
+## 自动验收怎么工作
+
+```mermaid
+flowchart LR
+    A[用户需求与已保存规则] --> B[固定本轮规则与已有测试哈希]
+    B --> C[SDK 编辑代码]
+    C --> D[平台保存待检文件副本]
+    D --> E[独立浏览器 / Python 测试进程]
+    E --> F[通过 / 失败 / 待人工验收]
+    F --> G[逐项报告 / 后续开发]
+```
+
+每轮 Agent 正常结束后自动进入“验收中”。在右侧**验收**页查看结果；**立即验收**重新检查当前文件，不调用模型。历史任务不会自动改写为通过。
+
+| 检查方式 | 实际检查内容 | 通过范围 |
+| --- | --- | --- |
+| 网页基础检查 | 真实浏览器在隔离 iframe 加载 index.html、确认可见内容、检查脚本和资源错误 | 仅基础运行，不代表业务功能全部正确 |
+| 网页功能规则 | 按顺序检查完整文字、点击具名按钮、填写带标签或占位提示的输入框 | 仅已配置的步骤与预期结果 |
+| Python 项目测试 | 在干净副本、新进程运行 unittest discover，记录实际数量/失败/错误/跳过 | 项目已有或新增测试覆盖的范围 |
+
+自动模式优先识别根目录 index.html，否则识别 Python 文件；配置浏览器步骤时必须进行浏览器验收。未知项目、缺少浏览器、找不到测试或缺少网页入口显示“待人工验收”，不算通过。测试失败、跳过、脚本异常、资源错误会失败；超时和取消有独立状态。
+
+**设置功能规则**示例：检查文字“0” → 点击按钮“加一” → 检查文字“1” → 点击按钮“归零” → 检查文字“0”。无需编写浏览器脚本。规则保存在工作区之外，开始开发时固定；运行中禁止修改。
+
+已有 Python 测试和影响其发现的包入口文件在开发前记录哈希，被修改/删除则拒绝通过。新增的模型测试仍是项目测试，不等于独立人类需求。哈希和浏览器检查不构成恶意代码安全沙箱，也不证明任意自然语言要求全部满足。
+
+## 项目、会话和报告
+
+项目在忽略目录 `projects/<项目UUID>/workspace`；规则在对应项目目录的 `acceptance-policy.json`。每轮使用新的 SDK Conversation，带入最近六轮真实开发公共上下文及当前文件；手动验收记录不占用这六轮。不是 SDK 内部轨迹恢复，不记录推理或完整 SDK 配置。
+
+`runs/<任务UUID>` 保存任务JSON、公共事件、变化快照、固定验收规则、待检文件副本、`acceptance.json`与总`report.json`，不进入Git。服务日志/停机控制信息在忽略目录`.runtime`。
+
+全局只执行一个开发或验收任务，忙时409。关闭网页不取消；停止服务会请求取消并清理子进程。异常退出后，下次启动将未完成的Web任务标记失败，需要重新提交。无自动进程恢复。
+
+SDK 最多12轮/180秒，独立验收最多45秒，另含复制与清理时间。开发任务仅在SDK到达finished且独立验收通过后为succeeded；无法验收为needs_review。
+
+## API
 
 | API | 用途 |
 | --- | --- |
-| `GET /health` | 存活与本机配置结构检查；不保证远端模型认证有效 |
-| `POST /api/projects` | JSON `{"name":"项目名称"}` 创建空白项目；可选 `source_path` 导入本地副本 |
-| `GET /api/projects`、`GET /api/projects/{id}` | 项目与已保存的开发轮次 |
-| `POST /api/projects/{id}/messages` | JSON `{"text":"开发需求"}`，202 返回任务编号 |
-| `GET /api/projects/{id}/files`、`file?path=...`、`changes` | 工作区文件、文本内容与最近一轮变更 |
-| `GET /api/projects/{id}/preview/index.html` | 沙箱静态网页预览 |
-| `POST /api/tasks` | JSON `{"task_name":"shopping-repair"}`，立即返回 202 与任务编号 |
-| `GET /api/tasks`、`GET /api/tasks/{id}` | 历史与状态 |
-| `GET /api/tasks/{id}/report`、`events`、`code` | 白名单报告、事件摘要、cart.py 对比 |
-| `POST /api/tasks/{id}/cancel` | 请求取消，状态随后落盘 |
+| `GET /health` | 存活、配置结构与活动任务，不代表远端认证有效 |
+| `POST /api/projects` | name创建空白项目，可选source_path导入副本 |
+| `GET /api/projects`、`GET /api/projects/{id}` | 项目与轮次历史 |
+| `POST /api/projects/{id}/messages` | text提交开发需求，202返回UUID |
+| `GET/PUT /api/projects/{id}/acceptance` | 查看/保存auto、browser或python规则 |
+| `POST /api/projects/{id}/verify` | 独立重新验收，202返回UUID |
+| `GET /api/projects/{id}/files`、`file?path=...`、`changes` | 文件、文本、差异 |
+| `GET /api/projects/{id}/preview/index.html` | 沙箱静态预览 |
+| `GET /api/tasks/{id}`、`report`、`events` | 状态、报告、允许展示的事件 |
+| `POST /api/tasks/{id}/cancel` | 取消活动任务 |
 
-交互接口文档见 [本机 API 文档](http://127.0.0.1:8011/docs)。文件浏览仅接受项目内相对路径，工作台不提供任意宿主文件读取或直接 Shell API。停机脚本自动读取本机控制令牌，不必在聊天中发送。详见 [工作台设计](docs/superpowers/specs/2026-10-18-workbench-design.md) 与 [初版本地部署设计](docs/2026-10-18-local-deployment.md)。
+规则格式：`{"mode":"browser","steps":[{"action":"click","text":"加一"},{"action":"text","text":"1"}]}`。输入步骤使用`action=fill`，text为标签/占位提示，value为填写内容。项目内相对路径有范围检查。主API不开放CORS，停机需本机控制令牌。接口文档见 [本机 /docs](http://127.0.0.1:8011/docs)。
 
-### 已有 SDK 订阅认证
+旧固定练习已从产品、接口、CLI、源代码和安装包移除；旧忽略运行文件及历史学习记录保留，不再显示在当前任务API。
 
-本机完成官方 SDK/OpenHands 登录后，将 `OH_PERSISTENCE_DIR` 指向已有持久化根目录，其下应有 `auth`。平台通过 SDK 原生存储读取和刷新认证，不复制令牌，不在失败时自动切换认证方式，也不启动交互登录。
-
-```powershell
-$env:AGENT_DEV_MODEL = "你的可用模型名称"
-$env:AGENT_DEV_AUTH_MODE = "subscription"
-$env:OH_PERSISTENCE_DIR = "C:\path\to\existing-openhands-state"
-uv run agent-dev run shopping-repair
-```
-
-### API Key 认证
-
-模型名和 Key 只放在进程环境。下面使用隐藏输入；不要把 Key 写入 Git、任务 JSON 或聊天。模型使用 SDK 提供方路由，此版本暂未提供自定义 API Base URL 参数。
+## 开发与验证
 
 ```powershell
-$env:AGENT_DEV_MODEL = "提供方/模型名称"
-$env:AGENT_DEV_AUTH_MODE = "api_key"
-$secretInput = Read-Host "API Key" -AsSecureString
-$env:AGENT_DEV_API_KEY = [System.Net.NetworkCredential]::new("", $secretInput).Password
-uv run agent-dev run shopping-repair
-Remove-Item Env:AGENT_DEV_API_KEY
+$env:AGENT_DEV_BROWSER_TESTS = '1'
+uv run pytest tests -q
+uv run ruff check .
+uv build
 ```
 
-Linux 用 `export` 设置相同变量。CI 不调用模型，也不需要模型凭据。
+CI在Windows/Linux执行离线平台与真实浏览器测试，无模型凭据。实际模型验证、浏览器通过/失败证据见[验收记录](docs/verification.md)。
 
-## 查看与重复验收
+Agent、LLM、编辑器和终端工具来自官方SDK；本项目新增项目/任务管理、受控进程、公共事件、工作台和独立验收。代码为AI辅助开发，尚无多Agent、用户权限、容器隔离、GitHub导入发布或生产部署，不声明独立完成全部代码。
 
-CLI 输出任务 UUID、状态与完整任务目录。默认保存在当前目录的 `runs/<UUID>/`，不进入 Git。
-
-| 文件 | 含义 |
-| --- | --- |
-| `task.json` | 任务状态、时间、失败原因代码 |
-| `workspace/cart.py` | 本次 Agent 修改后的程序 |
-| `before.json` / `after.json` | 修复前/后真实计数；未进入最终验收则无 after |
-| `report.json` | 总报告，区分 `sdk_agent` 与测试专用 `test_worker` |
-| `test-hashes.json` | 固定测试初始 SHA-256 |
-| `events.jsonl` | 事件类型、工具名、调用 ID、可用的退出码摘要 |
-| `worker-config.json` | 非敏感配置，不含 Key/令牌；含本机认证目录路径 |
-
-```powershell
-uv run agent-dev verify <任务UUID>
-uv run agent-dev --runs-dir "C:\path with spaces\runs" run shopping-repair
-```
-
-`verify` 只接受预置任务规范 UUID，对照源夹具测试哈希，写入 `reverification.json`；不会改写原运行历史。退出码：成功 0、任务/验收失败 1、配置/参数错误 2、取消 130。
-
-## 已验证结果
-
-2026-10-17 在 Windows/Python 3.12 使用现有订阅完成一次真实 SDK 任务：初始 11 项中 6 项失败，修复后 11 项通过，固定测试哈希未变；再次独立验收通过。约 43 秒，worker 退出码 0。这是单次预置练习的证据，不是通用编码能力评分。详见 [验收记录](docs/verification.md)。
-
-## 限制
-
-- 当前全局一次执行一个单 Agent 任务，无排队和多 Agent 协作；Web 仅用于本机可信操作，无用户登录、权限体系和公网部署。
-- 模型执行最多 12 轮、180 秒，前后验收各最多 30 秒；总耗时还含启动与清理。平台测试可以降低 worker 上限。
-- 本地 Workspace 使用宿主机权限，**不是安全沙箱**，仅运行可信预置练习。路径检查、哈希与进程树清理都不是恶意代码防护。
-- 任务目录不提交 Git。摘要不保存完整 prompt、工具参数/输出或完整 SDK 配置。子进程输出暂存在本机临时文件，结束后删除；故障报告仅记录类别和原因代码。
-- 练习固定测试未覆盖所有输入类型；开发任务不自动套用练习测试，无通用成功率保证。静态预览不代表后端应用已经运行，有限文本快照不包含依赖、隐藏文件或完整大项目。
-
-## 学习与开发
-
-[设计](docs/design.md) · [实施计划](docs/implementation-plan.md) · [学习入口](docs/learning.md)
-
-使用小分支、明确提交、PR 与 CI。CI 验证平台控制逻辑及离线 SDK 接口，不代替真实模型验证。
+[架构](docs/design.md) · [学习入口](docs/learning.md) · [当前实施记录](docs/implementation-plan.md)

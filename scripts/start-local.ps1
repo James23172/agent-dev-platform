@@ -21,6 +21,8 @@ Push-Location $projectRoot
 try {
     & uv sync --locked --extra dev
     if ($LASTEXITCODE -ne 0) { throw 'Dependency synchronization failed.' }
+    & npm ci --ignore-scripts --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw 'Browser acceptance dependency installation failed.' }
     $pythonExe = Join-Path $projectRoot '.venv\Scripts\python.exe'
     $serverProcess = Start-Process -FilePath $pythonExe -ArgumentList @('-m', 'agent_dev.api', '--port', $Port) -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runtimePath 'server.stdout.log') -RedirectStandardError (Join-Path $runtimePath 'server.stderr.log')
     for ($attempt = 0; $attempt -lt 40; $attempt++) {

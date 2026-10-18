@@ -1,4 +1,4 @@
-"""Run fixed unittest checks in a fresh process, independently of the agent."""
+"""Run project unittest checks in a fresh process, independently of the agent."""
 
 import hashlib
 import io
@@ -40,7 +40,7 @@ def snapshot_tests(workspace: Path) -> dict[str, str]:
 
 
 def verify_workspace(
-    workspace: Path, expected_count: int = 11, timeout_seconds: float = 30,
+    workspace: Path, expected_count: int | None = None, timeout_seconds: float = 30,
     cancel_event: Event | None = None,
 ) -> VerificationResult:
     environment = os.environ.copy()
@@ -77,7 +77,7 @@ def verify_workspace(
                 exit_code=completed.returncode, output_summary="invalid verification result"
             )
         result.passed = (
-            result.tests_run == expected_count and expected_count > 0
+            result.tests_run > 0 and (expected_count is None or result.tests_run == expected_count)
             and result.failures == result.errors == result.skipped == 0
             and result.exit_code == 0
         )

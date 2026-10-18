@@ -26,5 +26,12 @@ jobs:
         run: uv sync --python 3.12 --locked --extra dev
       - name: Lint
         run: uv run ruff check .
+      - name: Install browser acceptance runtime
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium on Linux
+        if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium
       - name: Test without model credentials
+        env:
+          AGENT_DEV_BROWSER_TESTS: "1"
         run: uv run pytest tests -q

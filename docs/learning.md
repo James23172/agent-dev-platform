@@ -1,30 +1,12 @@
-# 从这里开始理解工程
+# 当前学习入口
 
-目标是学会解释一次任务如何从输入变成可验证结果。
+1. 在工作台选择或创建项目，发送一个小需求。
+2. 跟随 `workbench_api.message → TaskService.submit_development → execute_development`，看HTTP返回与后台执行的分离。
+3. 阅读`sdk_adapter.py`和`run_development_worker`，分清上游Agent能力与平台新增编排。
+4. 在“验收”设置确定性的功能规则，查看`acceptance.py`如何在模型结束后运行独立检查。
+5. 看`acceptance.json`的status/coverage/checks与总报告，区分基础通过、功能通过、失败和待人工验收。
+6. 故意将一个预期数字改错，点击“立即验收”，确认真实失败后恢复规则。
 
-1. `src/agent_dev/cli.py` 的 `main()` 解析参数，调用 `run_task()`，根据终态选择退出码。
-2. `runner.py` 创建目录、复制夹具、记录初始失败、启动 worker、核对测试哈希、独立验收与保存报告。
-3. `tasks.py` 管理 `created → running → verifying → succeeded`；失败、超时与取消是独立终态。
-4. `sdk_worker.py` 将官方 `LLM → Agent → Conversation` 接入任务目录。`send_message()` 传递要求；回调的 ActionEvent/ObservationEvent 是调用与执行反馈。
-5. `verification.py` 用新进程运行 unittest，避免依赖 Agent 总结或导入缓存。
-6. `processes.py` 控制时限。Windows 使用 Job Object，POSIX 使用进程组，结束后清理本任务子进程。
+Workspace是实际文件目录，Git/GitHub可后加。输入框保持“先选择或创建项目”的现状，本轮未修改。
 
-## 第一次本人操作
-
-运行 `uv run pytest tests -q`，配置本机认证，然后执行 `uv run agent-dev run shopping-repair`。记下自己的 UUID，执行 `uv run agent-dev verify <UUID>`。
-
-打开 `before.json`、`after.json` 与 `workspace/cart.py`，尝试回答：
-
-- 为什么模型说测试通过不能直接判定成功？
-- 为什么每次复制目录，不能修改源夹具？
-- 为什么金额用整数分？
-- ActionEvent 和 ObservationEvent 分别代表什么？
-- 测试变少、被跳过或被改过，平台怎样处理？
-
-助手实现与本机验证不等于学习者已经独立掌握。需本人复现与复述。
-
-## GitHub 工作流
-
-`main` 保存基线，`feat/sdk-runner` 提交第一版，PR 展示改动与 CI。每次做一个明确小改动，检查后提交、推送、观察 Windows/Linux CI。
-
-下一阶段先增加任务查询 API，再接页面；单 Agent 稳定后再讨论规划、编码、审查角色协作，复用当前执行核心。
+本人实际操作与助手完成的范围分别记录；通过检查不是独立编写代码或掌握架构的证明。完整验证材料见`verification.md`与本机忽略目录`.runtime`。

@@ -18,7 +18,7 @@ def app_for(tmp_path, script='pass'):
 def finish(client, task_id):
     for _ in range(100):
         task = client.get('/api/tasks/' + task_id).json()
-        if task['status'] in {'succeeded', 'failed', 'cancelled', 'timed_out'}:
+        if task['status'] in {'succeeded', 'failed', 'cancelled', 'timed_out', 'needs_review'}:
             return task
         time.sleep(.05)
     raise AssertionError('turn did not complete')
@@ -28,10 +28,11 @@ def test_empty_project_development_and_followup(tmp_path):
     script = "from pathlib import Path; Path('index.html').write_text('<h1>Hello</h1>')"
     with TestClient(app_for(tmp_path, script)) as client:
         project = client.post('/api/projects', json={'name': '空白网站'}).json()
+        client.put(f"/api/projects/{project['id']}/acceptance", json={'mode': 'python'})
         assert client.get(f"/api/projects/{project['id']}/files").json() == []
         result = client.post(f"/api/projects/{project['id']}/messages", json={'text': '创建网站'})
         assert result.status_code == 202
-        assert finish(client, result.json()['id'])['status'] == 'succeeded'
+        assert finish(client, result.json()['id'])['status'] == 'needs_review'
         base = f"/api/projects/{project['id']}"
         detail = client.get(base).json()
         assert detail['turns'][0]['prompt'] == '创建网站'
@@ -43,7 +44,7 @@ def test_empty_project_development_and_followup(tmp_path):
         assert 'sandbox' in preview.headers['content-security-policy']
         assert "connect-src 'none'" in preview.headers['content-security-policy']
         report = client.get('/api/tasks/' + result.json()['id'] + '/report').json()
-        assert report['verification_status'] == 'not_independently_verified'
+        assert report['verification_status'] == 'inconclusive'
         again = client.post(base + '/messages', json={'text': '继续修改'})
         assert again.status_code == 202
         finish(client, again.json()['id'])

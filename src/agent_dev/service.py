@@ -8,10 +8,10 @@ from uuid import UUID
 
 from filelock import FileLock
 
+from agent_dev.acceptance import apply_acceptance, run_acceptance
 from agent_dev.development import execute_development
 from agent_dev.events import redact
 from agent_dev.projects import ProjectStore
-from agent_dev.runner import execute_task, fixture_path
 from agent_dev.tasks import TaskRecord, create_task, transition, write_json
 
 
@@ -63,6 +63,8 @@ class TaskService:
 
     def get_task(self, task_id):
         data = json.loads((self.directory(task_id) / 'task.json').read_text(encoding='utf-8'))
+        if data['task_name'] not in {'development', 'verification'}:
+            raise FileNotFoundError
         result = {key: data[key] for key in (
             'id', 'task_name', 'status', 'created_at', 'updated_at', 'reason',
         )}
@@ -81,28 +83,6 @@ class TaskService:
                 continue
         return sorted(records, key=lambda task: task['created_at'], reverse=True)
 
-    def submit(self):
-        with self.lock:
-            if self.closed or self.active is not None:
-                raise BusyError
-            config = self.config_provider()
-            config.validate()
-            record = create_task(self.root, 'shopping-repair')
-            write_json(record.run_dir / 'submitted-by-web.json', {'version': 1})
-            snapshot = self.get_task(record.id)
-            self.active = record.id
-            self.cancel_event = Event()
-            self.executor.submit(self._run, record, config, self.cancel_event)
-            return snapshot
-
-    def _run(self, record, config, cancel):
-        try:
-            execute_task(record, config, self.worker_command, cancel)
-        finally:
-            with self.lock:
-                self.active = None
-                self.cancel_event = None
-
     def project_detail(self, project_id):
         project = self.projects.get(project_id)
         turns = [task for task in reversed(self.list_tasks())
@@ -119,8 +99,11 @@ class TaskService:
                 raise BusyError
             config = self.config_provider()
             config.validate()
+            policy = self.projects.acceptance_policy(project_id)
             history = []
-            for turn in self.project_detail(project_id)['turns'][-6:]:
+            development_turns = [turn for turn in self.project_detail(project_id)['turns']
+                                 if turn['task_name'] == 'development']
+            for turn in development_turns[-6:]:
                 history.append({'role': 'user', 'content': turn['prompt']})
                 replies = [event['message'] for event in turn['events'] if event.get('message')]
                 if replies:
@@ -133,13 +116,56 @@ class TaskService:
             self.active = record.id
             self.cancel_event = Event()
             self.executor.submit(self._run_development, record, config, self.cancel_event,
-                                 project_id, prompt, history)
+                                 project_id, prompt, history, policy)
             return snapshot
 
-    def _run_development(self, record, config, cancel, project_id, prompt, history):
+    def _run_development(self, record, config, cancel, project_id, prompt, history, policy):
         try:
             execute_development(record, config, self.projects, project_id, prompt, history,
-                                self.worker_command, cancel)
+                                self.worker_command, cancel, policy)
+        finally:
+            with self.lock:
+                self.active = None
+                self.cancel_event = None
+
+    def save_policy(self, project_id, policy):
+        with self.lock:
+            if self.closed or self.active is not None:
+                raise BusyError
+            self.projects.save_acceptance_policy(project_id, policy)
+        return policy.model_dump()
+
+    def submit_verification(self, project_id):
+        with self.lock:
+            if self.closed or self.active is not None:
+                raise BusyError
+            policy = self.projects.acceptance_policy(project_id)
+            baseline = self.projects.test_hashes(project_id)
+            record = create_task(self.root, 'verification')
+            write_json(record.run_dir / 'turn.json', {'project_id': project_id,
+                                                       'prompt': '平台独立验收当前项目'})
+            write_json(record.run_dir / 'submitted-by-web.json', {'version': 1})
+            snapshot = self.get_task(record.id)
+            self.active = record.id
+            self.cancel_event = Event()
+            self.executor.submit(self._run_verification, record, project_id, policy, baseline,
+                                 self.cancel_event)
+            return snapshot
+
+    def _run_verification(self, record, project_id, policy, baseline, cancel):
+        report = {'task_id': record.id, 'project_id': project_id,
+                  'execution_kind': 'platform_acceptance', 'verification_status': 'not_run'}
+        try:
+            transition(record, 'running')
+            transition(record, 'verifying')
+            acceptance = run_acceptance(self.projects, project_id, policy, record.run_dir,
+                                        baseline, cancel)
+            apply_acceptance(record, report, acceptance)
+        except Exception as error:  # noqa: BLE001 -- safe background boundary
+            report.update(status='failed', reason='acceptance_error',
+                          error_type=type(error).__name__)
+            write_json(record.run_dir / 'report.json', report)
+            transition(record, 'failed', 'acceptance_error')
         finally:
             with self.lock:
                 self.active = None
@@ -171,6 +197,7 @@ class TaskService:
             'task_id', 'status', 'reason', 'execution_kind', 'before', 'after',
             'fixed_tests_unchanged', 'worker', 'error_type',
             'project_id', 'verification_status',
+            'acceptance',
         }}
 
     def events(self, task_id):
@@ -190,15 +217,6 @@ class TaskService:
             except ValueError:
                 continue
         return events
-
-    def code(self, task_id):
-        directory = self.directory(task_id)
-        path = directory / 'workspace' / 'cart.py'
-        current = ''
-        if path.exists() and path.resolve().is_relative_to(directory) and path.stat().st_size < 65536:
-            current = path.read_text(encoding='utf-8-sig')
-        return {'original': (fixture_path() / 'cart.py').read_text(encoding='utf-8'),
-                'current': current}
 
     def close(self):
         with self.lock:

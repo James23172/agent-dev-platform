@@ -3,20 +3,22 @@ import sys
 import threading
 
 from agent_dev.config import RunConfig
+from agent_dev.development import execute_development
 from agent_dev.processes import run_managed
-from agent_dev.runner import execute_task
+from agent_dev.projects import ProjectStore
 from agent_dev.tasks import create_task
 
 
 def test_execute_existing_task_keeps_uuid(tmp_path):
     (tmp_path / "credentials" / "auth").mkdir(parents=True)
-    record = create_task(tmp_path / "runs", "shopping-repair")
-    result = execute_task(record, RunConfig("test", persistence_dir=str(tmp_path / "credentials")),
-                          [sys.executable, "-c", "pass"])
-    assert result.id == record.id
+    record = create_task(tmp_path / "runs", "development")
+    store = ProjectStore(tmp_path / 'projects')
+    project = store.create('Empty')
+    execute_development(record, RunConfig("test", persistence_dir=str(tmp_path / "credentials")),
+                        store, project['id'], 'work', [], [sys.executable, '-c', 'pass'])
     assert len(list((tmp_path / "runs").iterdir())) == 1
-    assert result.status == "failed"
-    assert json.loads((result.run_dir / "report.json").read_text())["task_id"] == record.id
+    assert record.status == "needs_review"
+    assert json.loads((record.run_dir / "report.json").read_text())["task_id"] == record.id
 
 
 def test_cancel_event_stops_actual_process(tmp_path):
