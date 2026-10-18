@@ -12,7 +12,7 @@ from agent_dev.acceptance import apply_acceptance, run_acceptance
 from agent_dev.development import execute_development
 from agent_dev.events import redact
 from agent_dev.projects import ProjectStore
-from agent_dev.tasks import TaskRecord, create_task, transition, write_json
+from agent_dev.tasks import TaskRecord, create_task, read_json, transition, write_json
 
 
 class BusyError(Exception):
@@ -39,7 +39,7 @@ class TaskService:
                 if (directory / 'submitted-by-web.json').exists() and task['status'] in {
                     'created', 'running', 'verifying',
                 }:
-                    data = json.loads((directory / 'task.json').read_text(encoding='utf-8'))
+                    data = read_json(directory / 'task.json')
                     data['run_dir'] = directory
                     record = TaskRecord(**data)
                     transition(record, 'failed', 'server_interrupted')
@@ -62,7 +62,7 @@ class TaskService:
         return directory
 
     def get_task(self, task_id):
-        data = json.loads((self.directory(task_id) / 'task.json').read_text(encoding='utf-8'))
+        data = read_json(self.directory(task_id) / 'task.json')
         if data['task_name'] not in {'development', 'verification'}:
             raise FileNotFoundError
         result = {key: data[key] for key in (
@@ -70,7 +70,7 @@ class TaskService:
         )}
         turn_path = self.directory(task_id) / 'turn.json'
         if turn_path.exists():
-            turn = json.loads(turn_path.read_text('utf-8'))
+            turn = read_json(turn_path)
             result.update(project_id=turn['project_id'], prompt=turn['prompt'])
         return result
 
@@ -177,7 +177,7 @@ class TaskService:
             if task.get('project_id') == project_id:
                 path = self.directory(task['id']) / 'snapshot.json'
                 if path.exists():
-                    before = json.loads(path.read_text('utf-8'))
+                    before = read_json(path)
                     return self.projects.diff(project_id, before)
         return []
 
@@ -192,7 +192,7 @@ class TaskService:
         path = self.directory(task_id) / 'report.json'
         if not path.exists():
             return {'task_id': task_id, 'status': self.get_task(task_id)['status']}
-        data = json.loads(path.read_text(encoding='utf-8'))
+        data = read_json(path)
         return {key: value for key, value in data.items() if key in {
             'task_id', 'status', 'reason', 'execution_kind', 'before', 'after',
             'fixed_tests_unchanged', 'worker', 'error_type',

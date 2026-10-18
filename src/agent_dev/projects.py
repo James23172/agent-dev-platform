@@ -2,12 +2,11 @@
 
 import difflib
 import hashlib
-import json
 import shutil
 from pathlib import Path, PureWindowsPath
 from uuid import UUID, uuid4
 
-from agent_dev.tasks import now, write_json
+from agent_dev.tasks import now, read_json, write_json
 
 SKIP = {'node_modules', 'venv', 'env', '__pycache__', 'dist', 'build', 'target',
         'auth', 'credentials', 'secrets', 'conversations'}
@@ -46,13 +45,13 @@ class ProjectStore:
         return directory
 
     def get(self, project_id):
-        return json.loads((self.directory(project_id) / 'project.json').read_text('utf-8'))
+        return read_json(self.directory(project_id) / 'project.json')
 
     def acceptance_policy(self, project_id):
         from agent_dev.acceptance import AcceptancePolicy
 
         path = self.directory(project_id) / 'acceptance-policy.json'
-        return AcceptancePolicy.model_validate_json(path.read_text('utf-8')) if path.exists() else (
+        return AcceptancePolicy.model_validate(read_json(path)) if path.exists() else (
             AcceptancePolicy())
 
     def save_acceptance_policy(self, project_id, policy):

@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,7 +16,26 @@ def now() -> str:
 def write_json(path: Path, data: dict) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temporary, path)
+    for attempt in range(6):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if attempt == 5:
+                raise
+            time.sleep(.01 * (2 ** attempt))
+
+
+def read_json(path: Path) -> dict:
+    """Windows may briefly deny opens while an atomic replacement is completing."""
+    for attempt in range(6):
+        try:
+            return json.loads(path.read_text(encoding='utf-8'))
+        except PermissionError:
+            if attempt == 5:
+                raise
+            time.sleep(.01 * (2 ** attempt))
+    raise AssertionError('unreachable')
 
 
 @dataclass
