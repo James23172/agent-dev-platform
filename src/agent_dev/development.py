@@ -55,10 +55,12 @@ def execute_development(record, config, store, project_id, prompt, history,
     report = {'task_id': record.id, 'project_id': project_id,
               'execution_kind': 'sdk_development' if command is None else 'test_worker',
               'verification_status': 'not_run'}
+    outcome = ('failed', 'development_error')
+    acceptance = None
     try:
         config.validate()
         if cancel_event is not None and cancel_event.is_set():
-            transition(record, 'cancelled', 'user_cancelled')
+            outcome = ('cancelled', 'user_cancelled')
             return
         before = store.snapshot(project_id)
         baseline_tests = store.test_hashes(project_id)
@@ -83,22 +85,21 @@ def execute_development(record, config, store, project_id, prompt, history,
         report['worker'] = {'exit_code': result.returncode, 'timed_out': result.timed_out,
                             'cancelled': result.cancelled}
         if result.cancelled:
-            transition(record, 'cancelled', 'worker_cancelled')
+            outcome = ('cancelled', 'worker_cancelled')
         elif result.timed_out:
-            transition(record, 'timed_out', 'worker_timeout')
+            outcome = ('timed_out', 'worker_timeout')
         elif result.returncode != 0:
-            transition(record, 'failed', 'worker_failed')
+            outcome = ('failed', 'worker_failed')
         else:
             transition(record, 'verifying')
             write_json(record.run_dir / 'changes.json', {'changes': store.diff(project_id, before)})
             acceptance = run_acceptance(store, project_id, policy, record.run_dir,
                                         baseline_tests, cancel_event)
-            apply_acceptance(record, report, acceptance)
     except ConfigurationError:
-        transition(record, 'failed', 'configuration_error')
+        outcome = ('failed', 'configuration_error')
     except Exception as error:  # noqa: BLE001 -- safe boundary, no SDK exception text
         report['error_type'] = type(error).__name__
-        transition(record, 'failed', 'development_error')
+        outcome = ('failed', 'development_error')
     finally:
         if (record.run_dir / 'snapshot.json').exists() and not (
             record.run_dir / 'changes.json'
@@ -110,8 +111,12 @@ def execute_development(record, config, store, project_id, prompt, history,
                 })
             except (ValueError, OSError):
                 pass
-        report.update(status=record.status, reason=record.reason)
-        write_json(record.run_dir / 'report.json', report)
+        if acceptance is not None:
+            apply_acceptance(record, report, acceptance)
+        else:
+            report.update(status=outcome[0], reason=outcome[1])
+            write_json(record.run_dir / 'report.json', report)
+            transition(record, *outcome)
 
 
 def run_development_worker(task_dir):

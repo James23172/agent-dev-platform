@@ -153,6 +153,35 @@ def test_worker_failure_does_not_claim_acceptance_passed(tmp_path):
         assert report['verification_status'] == 'not_run'
 
 
+def test_failure_state_is_not_published_before_complete_report(tmp_path, monkeypatch):
+    from threading import Event
+
+    from agent_dev import development
+
+    blocked, release = Event(), Event()
+    actual_write = development.write_json
+
+    def pause_report(path, data):
+        if path.name == 'report.json':
+            blocked.set()
+            assert release.wait(5)
+        actual_write(path, data)
+
+    monkeypatch.setattr(development, 'write_json', pause_report)
+    with TestClient(setup_app(tmp_path, 'raise SystemExit(7)')) as client:
+        project = client.post('/api/projects', json={'name': 'Publication order'}).json()
+        task_id = client.post('/api/projects/' + project['id'] + '/messages',
+                              json={'text': 'work'}).json()['id']
+        try:
+            assert blocked.wait(5)
+            assert client.get('/api/tasks/' + task_id).json()['status'] == 'running'
+        finally:
+            release.set()
+        assert finish(client, task_id)['status'] == 'failed'
+        assert client.get('/api/tasks/' + task_id + '/report').json()[
+            'verification_status'] == 'not_run'
+
+
 def test_manual_reruns_do_not_displace_development_context(tmp_path, monkeypatch):
     app = setup_app(tmp_path)
     with TestClient(app) as client:

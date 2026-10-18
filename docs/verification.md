@@ -11,9 +11,10 @@
 - 恢复正确规则后，通过网页提交真实SDK开发任务`442565ec-fcac-4f86-b70c-7eaffcfb3699`：SDK只修改meta描述；平台随后自动运行7项浏览器检查，全部通过，任务succeeded。开发加验收约26秒。
 - 页面无JavaScript错误；输入框仍需选择项目才启用，本轮没有修改。旧页面404，旧预置POST入口405，当前任务API不再列出旧练习。
 - 证据在本机忽略目录`.runtime/acceptance-evidence.json`、`acceptance-live.png`、`acceptance-failure.png`。
-- 本地完整平台测试：55 passed、1 skipped（Windows普通权限无法创建符号链接），包含真实Edge通过/失败/异常页面/具名数字输入框与Windows JSON占用重试；Ruff与源码/wheel打包通过。安装包含浏览器探针且不含已退役代码/练习页面/夹具。
+- 本地完整平台测试：56 passed、1 skipped（Windows普通权限无法创建符号链接），包含真实Edge通过/失败/异常页面/具名数字输入框、Windows JSON占用重试、终态报告发布顺序；Ruff与源码/wheel打包通过。安装包含浏览器探针且不含已退役代码/练习页面/夹具。
 - 评审回归：保护已有测试及其祖先包初始化文件，防止移除入口漏掉失败测试；具名输入按label/placeholder匹配；手动验收不挤占最近6轮开发上下文。相关用例均先失败后通过。
 - 初次push工作流的Windows并发读状态触发一次PermissionError，PR同SHA通过。已按失败堆栈修复任务/报告JSON读写的短暂共享冲突：最多6次有界重试，持续权限错误仍抛出；新增回归后完整测试通过，重新推送并核对最新CI。
+- 后续Windows检查定位到失败任务先发布终态、后写报告的竞争，可能瞬时缺verification_status。已用阻塞报告写入的确定性测试重现并修复：所有开发分支完成产物/报告落盘后才发布终态，不靠扩大轮询等待掩盖问题。
 
 范围：基础网页通过不等于业务功能通过；Python只执行可发现的unittest。未知项目/无测试/缺运行环境为needs_review，不伪造通过。现有哈希防护和本机测试不提供对抗恶意代码的安全隔离。
 
