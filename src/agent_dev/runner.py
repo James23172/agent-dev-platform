@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from threading import Event
 
 from agent_dev.config import ConfigurationError, RunConfig
 from agent_dev.processes import run_managed
@@ -23,11 +24,24 @@ def run_task(
     if task_name != "shopping-repair":
         raise ValueError("unknown task; only shopping-repair is supported")
     record = create_task(run_root, task_name)
+    return execute_task(record, config, worker_command)
+
+
+def execute_task(
+    record: TaskRecord, config: RunConfig, worker_command: list[str] | None = None,
+    cancel_event: Event | None = None,
+) -> TaskRecord:
+    """Execute one already-created record; HTTP and CLI retain the same task UUID."""
+    if record.task_name != "shopping-repair" or record.status != "created":
+        raise ValueError("expected a newly created preset task")
     report = {"task_id": record.id, "execution_kind": (
         "sdk_agent" if worker_command is None else "test_worker"
     ), "before": None, "after": None, "fixed_tests_unchanged": False}
     try:
         config.validate()
+        if cancel_event is not None and cancel_event.is_set():
+            transition(record, "cancelled", "user_cancelled")
+            return record
         workspace = record.run_dir / "workspace"
         workspace.mkdir()
         for name in ("cart.py", "test_cart.py", "test_cart_boundaries.py", "README.md"):
@@ -38,7 +52,7 @@ def run_task(
         hashes = snapshot_tests(workspace)
         write_json(record.run_dir / "test-hashes.json", hashes)
         transition(record, "running")
-        before = verify_workspace(workspace)
+        before = verify_workspace(workspace, cancel_event=cancel_event)
         report["before"] = before.to_dict()
         write_json(record.run_dir / "before.json", before.to_dict())
         if before.cancelled:
@@ -59,7 +73,8 @@ def run_task(
         command = worker_command if worker_command is not None else [
             sys.executable, "-m", "agent_dev.sdk_worker", str(record.run_dir),
         ]
-        process = run_managed(command, workspace, config.timeout_seconds, environment)
+        process = run_managed(command, workspace, config.timeout_seconds, environment,
+                              cancel_event=cancel_event)
         report["worker"] = {"exit_code": process.returncode,
                             "timed_out": process.timed_out, "cancelled": process.cancelled}
         if process.cancelled:
@@ -76,7 +91,7 @@ def run_task(
             if not report["fixed_tests_unchanged"]:
                 transition(record, "failed", "fixed_tests_changed")
             else:
-                after = verify_workspace(workspace)
+                after = verify_workspace(workspace, cancel_event=cancel_event)
                 report["after"] = after.to_dict()
                 write_json(record.run_dir / "after.json", after.to_dict())
                 if after.cancelled:

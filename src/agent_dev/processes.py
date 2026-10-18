@@ -4,8 +4,10 @@ import os
 import signal
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
 
 
 @dataclass
@@ -20,6 +22,7 @@ class ProcessResult:
 def run_managed(
     command: list[str], cwd: Path, timeout_seconds: float,
     env: dict[str, str] | None = None,
+    cancel_event: Event | None = None,
 ) -> ProcessResult:
     if timeout_seconds <= 0:
         raise ValueError("timeout must be positive")
@@ -50,7 +53,23 @@ def run_managed(
                 assigned = True
             result = ProcessResult(None)
             try:
-                result.returncode = process.wait(timeout=timeout_seconds)
+                if cancel_event is None:
+                    result.returncode = process.wait(timeout=timeout_seconds)
+                else:
+                    deadline = time.monotonic() + timeout_seconds
+                    while True:
+                        if cancel_event.is_set():
+                            result.cancelled = True
+                            break
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            result.timed_out = True
+                            break
+                        try:
+                            result.returncode = process.wait(timeout=min(0.1, remaining))
+                            break
+                        except subprocess.TimeoutExpired:
+                            continue
             except subprocess.TimeoutExpired:
                 result.timed_out = True
             except KeyboardInterrupt:

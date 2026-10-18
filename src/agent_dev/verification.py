@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from threading import Event
 
 from agent_dev.processes import run_managed
 
@@ -39,7 +40,8 @@ def snapshot_tests(workspace: Path) -> dict[str, str]:
 
 
 def verify_workspace(
-    workspace: Path, expected_count: int = 11, timeout_seconds: float = 30
+    workspace: Path, expected_count: int = 11, timeout_seconds: float = 30,
+    cancel_event: Event | None = None,
 ) -> VerificationResult:
     environment = os.environ.copy()
     environment["PYTHONUTF8"] = "1"
@@ -50,6 +52,7 @@ def verify_workspace(
                 [sys.executable, "-m", "agent_dev.verification", "_probe",
                  str(workspace.resolve()), str(result_path)],
                 cwd=workspace, env=environment, timeout_seconds=timeout_seconds,
+                cancel_event=cancel_event,
             )
         if completed.cancelled:
             return VerificationResult(cancelled=True, output_summary="verification cancelled")
