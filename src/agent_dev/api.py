@@ -10,13 +10,14 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from agent_dev.config import ConfigurationError, load_config
 from agent_dev.service import BusyError, TaskService
 from agent_dev.tasks import write_json
+from agent_dev.workbench_api import router as workbench_router
 
 
 class Submission(BaseModel):
@@ -37,6 +38,7 @@ def create_app(run_root=Path('runs'), config_provider=load_config, worker_comman
             app.state.service.close()
 
     app = FastAPI(title='Agent Dev Platform', lifespan=lifespan)
+    app.include_router(workbench_router)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost', '127.0.0.1', 'testserver'])
 
     @app.middleware('http')
@@ -63,9 +65,25 @@ def create_app(run_root=Path('runs'), config_provider=load_config, worker_comman
         from fastapi.responses import JSONResponse
         return JSONResponse({'detail': 'A task is active or cannot be cancelled'}, status_code=409)
 
+    @app.exception_handler(ConfigurationError)
+    async def configuration_error(request, error):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({'detail': 'Configure the model locally before submitting'},
+                            status_code=503)
+
     @app.get('/', response_class=HTMLResponse)
     def index():
         return (Path(__file__).parent / 'web' / 'index.html').read_text(encoding='utf-8')
+
+    @app.get('/practice', response_class=HTMLResponse)
+    def practice():
+        return (Path(__file__).parent / 'web' / 'practice.html').read_text(encoding='utf-8')
+
+    @app.get('/assets/{name}')
+    def assets(name: str):
+        if name not in {'workbench.js', 'workbench.css'}:
+            raise FileNotFoundError
+        return FileResponse(Path(__file__).parent / 'web' / name)
 
     @app.get('/health')
     def health():

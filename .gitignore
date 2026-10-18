@@ -15,3 +15,4 @@ build/
 dist/
 .runtime/
 local-settings.json
+projects/

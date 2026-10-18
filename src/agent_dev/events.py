@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 
-def redact(text: str) -> str:
+def redact(text: str, limit: int = 1000) -> str:
     text = re.sub(r"eyJ[A-Za-z0-9_.-]+", "[REDACTED]", text)
     text = re.sub(r"sk-[A-Za-z0-9_-]+", "[REDACTED]", text)
     text = re.sub(r"(?i)bearer\s+\S+", "Bearer [REDACTED]", text)
@@ -14,7 +14,7 @@ def redact(text: str) -> str:
         r'''[\s"':=]+)[^\s,}]+''',
         r"\1[REDACTED]", text,
     )
-    return text[:1000]
+    return text[:limit]
 
 
 def summarize_event(event: object) -> dict[str, object]:

@@ -23,19 +23,24 @@ def build_agent(llm):
     return Agent(llm=llm, tools=[Tool(name=tool.name) for tool in classes])
 
 
-def run_sdk_task(task_dir: Path, config: RunConfig) -> None:
+def make_llm(config: RunConfig):
     if config.persistence_dir:
         os.environ["OH_PERSISTENCE_DIR"] = config.persistence_dir
-    from openhands.sdk import LLM, Conversation
+    from openhands.sdk import LLM
     from pydantic import SecretStr
 
     config.validate()
     if config.auth_mode == "subscription":
         # SDK restores/refreshes existing credentials; never launch a login prompt.
-        llm = LLM.from_persisted({"model": config.model, "auth_type": "subscription",
+        return LLM.from_persisted({"model": config.model, "auth_type": "subscription",
                                   "subscription_vendor": "openai"})
-    else:
-        llm = LLM(model=config.model, api_key=SecretStr(os.environ["AGENT_DEV_API_KEY"]))
+    return LLM(model=config.model, api_key=SecretStr(os.environ["AGENT_DEV_API_KEY"]))
+
+
+def run_sdk_task(task_dir: Path, config: RunConfig) -> None:
+    llm = make_llm(config)
+    from openhands.sdk import Conversation
+
     conversation = Conversation(
         agent=build_agent(llm), workspace=task_dir / "workspace",
         callbacks=[lambda event: append_event(task_dir / "events.jsonl", summarize_event(event))],

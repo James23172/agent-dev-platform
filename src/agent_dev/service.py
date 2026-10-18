@@ -8,6 +8,9 @@ from uuid import UUID
 
 from filelock import FileLock
 
+from agent_dev.development import execute_development
+from agent_dev.events import redact
+from agent_dev.projects import ProjectStore
 from agent_dev.runner import execute_task, fixture_path
 from agent_dev.tasks import TaskRecord, create_task, transition, write_json
 
@@ -29,6 +32,7 @@ class TaskService:
         self.cancel_event = None
         self.closed = False
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='agent-task')
+        self.projects = ProjectStore(self.root.parent / 'projects')
         try:
             for task in self.list_tasks():
                 directory = self.directory(task['id'])
@@ -59,9 +63,14 @@ class TaskService:
 
     def get_task(self, task_id):
         data = json.loads((self.directory(task_id) / 'task.json').read_text(encoding='utf-8'))
-        return {key: data[key] for key in (
+        result = {key: data[key] for key in (
             'id', 'task_name', 'status', 'created_at', 'updated_at', 'reason',
         )}
+        turn_path = self.directory(task_id) / 'turn.json'
+        if turn_path.exists():
+            turn = json.loads(turn_path.read_text('utf-8'))
+            result.update(project_id=turn['project_id'], prompt=turn['prompt'])
+        return result
 
     def list_tasks(self):
         records = []
@@ -94,6 +103,58 @@ class TaskService:
                 self.active = None
                 self.cancel_event = None
 
+    def project_detail(self, project_id):
+        project = self.projects.get(project_id)
+        turns = [task for task in reversed(self.list_tasks())
+                 if task.get('project_id') == project_id]
+        for task in turns:
+            task['events'] = self.events(task['id'])
+            task['report'] = self.report(task['id'])
+        return {**project, 'turns': turns}
+
+    def submit_development(self, project_id, prompt):
+        self.projects.get(project_id)
+        with self.lock:
+            if self.closed or self.active is not None:
+                raise BusyError
+            config = self.config_provider()
+            config.validate()
+            history = []
+            for turn in self.project_detail(project_id)['turns'][-6:]:
+                history.append({'role': 'user', 'content': turn['prompt']})
+                replies = [event['message'] for event in turn['events'] if event.get('message')]
+                if replies:
+                    history.append({'role': 'assistant', 'content': replies[-1][:4000]})
+            prompt = redact(prompt, 6000)
+            record = create_task(self.root, 'development')
+            write_json(record.run_dir / 'turn.json', {'project_id': project_id, 'prompt': prompt})
+            write_json(record.run_dir / 'submitted-by-web.json', {'version': 1})
+            snapshot = self.get_task(record.id)
+            self.active = record.id
+            self.cancel_event = Event()
+            self.executor.submit(self._run_development, record, config, self.cancel_event,
+                                 project_id, prompt, history)
+            return snapshot
+
+    def _run_development(self, record, config, cancel, project_id, prompt, history):
+        try:
+            execute_development(record, config, self.projects, project_id, prompt, history,
+                                self.worker_command, cancel)
+        finally:
+            with self.lock:
+                self.active = None
+                self.cancel_event = None
+
+    def changes(self, project_id):
+        self.projects.get(project_id)
+        for task in self.list_tasks():
+            if task.get('project_id') == project_id:
+                path = self.directory(task['id']) / 'snapshot.json'
+                if path.exists():
+                    before = json.loads(path.read_text('utf-8'))
+                    return self.projects.diff(project_id, before)
+        return []
+
     def cancel(self, task_id):
         self.get_task(task_id)
         with self.lock:
@@ -109,6 +170,7 @@ class TaskService:
         return {key: value for key, value in data.items() if key in {
             'task_id', 'status', 'reason', 'execution_kind', 'before', 'after',
             'fixed_tests_unchanged', 'worker', 'error_type',
+            'project_id', 'verification_status',
         }}
 
     def events(self, task_id):
@@ -122,6 +184,8 @@ class TaskService:
                 events.append({k: v for k, v in data.items() if k in {
                     'event_type', 'id', 'tool_name', 'tool_call_id', 'action_id', 'exit_code',
                     'error_type',
+                    'command', 'path', 'message', 'output',
+                    'sdk_status',
                 }})
             except ValueError:
                 continue

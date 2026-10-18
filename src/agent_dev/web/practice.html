@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Dev Platform · 编码任务工作台</title>
+<style>
+:root{font-family:system-ui,"Microsoft YaHei",sans-serif;color:#182941;background:#f3f6fb}*{box-sizing:border-box}body{margin:0}header{background:#122b4b;color:white;padding:28px 5vw}h1{font-size:26px;margin:0 0 10px}header p{color:#c5d6ee;margin:0}main{max-width:1380px;margin:25px auto;padding:0 24px;display:grid;grid-template-columns:300px 1fr;gap:20px}.card{background:white;border:1px solid #dce4ef;border-radius:12px;padding:22px;margin-bottom:18px}h2{font-size:19px;margin:0 0 15px}button{cursor:pointer;border:0;border-radius:7px;background:#245ed6;color:white;padding:11px 15px;font:inherit}button:disabled{opacity:.45;cursor:default}.secondary{background:#e9eff9;color:#234578}#history button{display:block;text-align:left;width:100%;margin:8px 0;background:#f0f4fb;color:#203856;overflow-wrap:anywhere;font-size:13px}#history button.selected{outline:2px solid #245ed6}.muted{font-size:13px;color:#60718a;line-height:1.8}#message{min-height:26px;color:#9a3b10;margin-top:12px;white-space:pre-wrap}#status{display:inline-block;border-radius:20px;padding:5px 12px;background:#e8effb;color:#244e97;font-weight:600}#task-id{overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}pre{background:#122238;color:#e2edff;padding:16px;border-radius:8px;overflow:auto;line-height:1.65;max-height:440px;font-size:13px}#report{background:#f4f7fc;color:#233d60;min-height:110px}details summary{cursor:pointer;font-weight:600}#events{max-height:220px}a{color:#245ed6}@media(max-width:800px){main,.grid{grid-template-columns:1fr}header{padding:24px}}
+</style></head><body>
+<header><h1>Agent Dev Platform</h1><p>编码任务工作台 · OpenHands SDK 执行 · 独立测试验收</p></header>
+<main><aside><section class="card"><h2>提交编码任务</h2><p>修复购物车金额与折扣计算</p><p class="muted">每次创建独立工作目录。Agent 只修改 cart.py，平台使用固定的 11 项测试重新验收。</p><button id="submit">新建并运行任务</button><div id="message" role="status"></div><p id="health" class="muted">正在检查服务…</p></section><section class="card"><h2>任务历史</h2><div id="history"></div></section></aside>
+<article><section class="card"><h2>执行状态 <span id="status">未选择任务</span></h2><p id="task-id" class="muted">提交新任务，或从左侧选择历史任务。</p><button id="cancel" class="secondary" disabled>取消当前任务</button><p class="muted">流程：创建 → 执行修复 → 独立验收 → 成功 / 失败。网页断开不会停止后台任务。</p></section>
+<section class="card"><h2>验收报告</h2><pre id="report">等待选择任务</pre><p class="muted">成功依据实际运行的测试和测试文件哈希校验，不以模型的文字回复为准。</p></section>
+<section class="card"><h2>代码对比</h2><div class="grid"><div>原始代码<pre id="original"></pre></div><div>当前工作区代码<pre id="current"></pre></div></div></section>
+<section class="card"><details><summary>SDK 执行事件（仅安全摘要）</summary><pre id="events"></pre></details></section></article></main>
+<script>
+const $=id=>document.getElementById(id), terminal=new Set(['succeeded','failed','cancelled','timed_out']);
+const names={created:'已创建',running:'执行中',verifying:'验收中',succeeded:'成功',failed:'失败',cancelled:'已取消',timed_out:'超时'};
+let selected=null, submitting=false, refreshing=false;
+async function api(path,options){const response=await fetch(path,options);const data=await response.json();if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail));return data;}
+function tests(value){return value?`${value.tests_run} 项测试，失败 ${value.failures}，错误 ${value.errors}，跳过 ${value.skipped}`:'尚未完成';}
+async function refresh(){if(refreshing)return;refreshing=true;try{
+ const [health,allTasks]=await Promise.all([api('/health'),api('/api/tasks')]);
+ const tasks=allTasks.filter(task=>task.task_name==='shopping-repair');
+ $('health').textContent=health.configuration_ready?'服务正常 · 本机模型配置已加载':'服务正常 · 请先配置本机模型';
+ $('submit').disabled=submitting||!health.configuration_ready||Boolean(health.active_task_id);
+ const history=$('history');history.replaceChildren();for(const task of tasks){const button=document.createElement('button');button.textContent=`${names[task.status]||task.status} · ${task.id.slice(0,8)}\n${new Date(task.created_at).toLocaleString()}`;if(task.id===selected)button.className='selected';button.onclick=()=>{selected=task.id;refresh();};history.append(button);}
+ if(!selected&&tasks.length)selected=tasks[0].id;
+ if(selected){const base='/api/tasks/'+selected;const [task,report,code,events]=await Promise.all([api(base),api(base+'/report'),api(base+'/code'),api(base+'/events')]);$('status').textContent=names[task.status]||task.status;$('task-id').textContent='任务编号：'+task.id;$('cancel').disabled=terminal.has(task.status);$('original').textContent=code.original;$('current').textContent=code.current||'等待工作区创建';$('events').textContent=events.length?events.map(e=>JSON.stringify(e)).join('\n'):'尚无 SDK 事件';$('report').textContent=`修复前：${tests(report.before)}\n修复后：${tests(report.after)}\n固定测试未改变：${report.fixed_tests_unchanged===true?'是':report.fixed_tests_unchanged===false?'未确认':'等待验收'}\n执行类型：${report.execution_kind||'等待执行'}\n结果：${names[report.status]||report.status}${report.reason?'（'+report.reason+'）':''}`;}
+ }catch(error){$('message').textContent='请求失败：'+error.message;}finally{refreshing=false;}}
+$('submit').onclick=async()=>{submitting=true;$('submit').disabled=true;$('message').textContent='正在提交…';try{const task=await api('/api/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_name:'shopping-repair'})});selected=task.id;$('message').textContent='任务已提交，可在右侧查看执行和验收结果。';}catch(error){$('message').textContent='提交失败：'+error.message;}finally{submitting=false;refresh();}};
+$('cancel').onclick=async()=>{try{await api('/api/tasks/'+selected+'/cancel',{method:'POST'});$('message').textContent='已请求取消，正在清理后台进程。';refresh();}catch(error){$('message').textContent=error.message;}};
+refresh();setInterval(refresh,1500);
+</script></body></html>
